@@ -1,0 +1,2277 @@
+
+╔══════════════════════════════════════════╗
+║ cve-2023-0180-0199-r470.diff
+╚══════════════════════════════════════════╝
+diff -ruN /home/gabi/NVIDIA-CVE/470CVE/NVIDIA-Linux-x86_64-470.161.03-no-compat32/kernel/conftest.sh /home/gabi/NVIDIA-CVE/470CVE/NVIDIA-Linux-x86_64-470.182.03-no-compat32/kernel/conftest.sh
+--- /home/gabi/NVIDIA-CVE/470CVE/NVIDIA-Linux-x86_64-470.161.03-no-compat32/kernel/conftest.sh	2022-10-19 02:02:01.000000000 +0200
++++ /home/gabi/NVIDIA-CVE/470CVE/NVIDIA-Linux-x86_64-470.182.03-no-compat32/kernel/conftest.sh	2023-02-24 04:14:48.000000000 +0100
+@@ -639,6 +639,11 @@
+             # ("ACPI: Remove useless type argument of driver .remove()
+             # operation") in v3.9
+             #
++            # acpi_op_remove() return type was changed to void by commit
++            # 6c0eb5ba3500 (“ACPI: make remove callback of ACPI driver void”)
++            # in v6.2-rc1 (11-14-2022). NV_ACPI_DEVICE_OPS_REMOVE_ARGUMENT_COUNT
++            # will be undefined for this case.
++            #
+             echo "$CONFTEST_PREAMBLE
+             #include <linux/acpi.h>
+ 
+@@ -4801,6 +4806,28 @@
+             compile_check_conftest "$CODE" "NV_ACPI_VIDEO_BACKLIGHT_USE_NATIVE" "" "functions"
+         ;;
+ 
++        drm_connector_has_override_edid)
++            #
++            # Determine if 'struct drm_connector' has an 'override_edid' member.
++            #
++            # Removed by commit 90b575f52c6ab ("drm/edid: detach debugfs EDID
++            # override from EDID property update") in linux-next, expected in
++            # v6.2-rc1.
++            #
++            CODE="
++            #if defined(NV_DRM_DRM_CRTC_H_PRESENT)
++            #include <drm/drm_crtc.h>
++            #endif
++            #if defined(NV_DRM_DRM_CONNECTOR_H_PRESENT)
++            #include <drm/drm_connector.h>
++            #endif
++            int conftest_drm_connector_has_override_edid(void) {
++                return offsetof(struct drm_connector, override_edid);
++            }"
++
++            compile_check_conftest "$CODE" "NV_DRM_CONNECTOR_HAS_OVERRIDE_EDID" "" "types"
++        ;;
++
+         # When adding a new conftest entry, please use the correct format for
+         # specifying the relevant upstream Linux kernel commit.
+         #
+diff -ruN /home/gabi/NVIDIA-CVE/470CVE/NVIDIA-Linux-x86_64-470.161.03-no-compat32/kernel/Kbuild /home/gabi/NVIDIA-CVE/470CVE/NVIDIA-Linux-x86_64-470.182.03-no-compat32/kernel/Kbuild
+--- /home/gabi/NVIDIA-CVE/470CVE/NVIDIA-Linux-x86_64-470.161.03-no-compat32/kernel/Kbuild	2022-10-19 02:34:10.000000000 +0200
++++ /home/gabi/NVIDIA-CVE/470CVE/NVIDIA-Linux-x86_64-470.182.03-no-compat32/kernel/Kbuild	2023-02-24 04:46:54.000000000 +0100
+@@ -69,7 +69,7 @@
+ EXTRA_CFLAGS += -I$(src)/common/inc
+ EXTRA_CFLAGS += -I$(src)
+ EXTRA_CFLAGS += -Wall -MD $(DEFINES) $(INCLUDES) -Wno-cast-qual -Wno-error -Wno-format-extra-args
+-EXTRA_CFLAGS += -D__KERNEL__ -DMODULE -DNVRM -DNV_VERSION_STRING=\"470.161.03\" -Wno-unused-function -Wuninitialized -fno-strict-aliasing -mno-red-zone -mcmodel=kernel -DNV_UVM_ENABLE
++EXTRA_CFLAGS += -D__KERNEL__ -DMODULE -DNVRM -DNV_VERSION_STRING=\"470.182.03\" -Wno-unused-function -Wuninitialized -fno-strict-aliasing -mno-red-zone -mcmodel=kernel -DNV_UVM_ENABLE
+ EXTRA_CFLAGS += $(call cc-option,-Werror=undef,)
+ EXTRA_CFLAGS += -DNV_SPECTRE_V2=$(NV_SPECTRE_V2)
+ EXTRA_CFLAGS += -DNV_KERNEL_INTERFACE_LAYER
+diff -ruN /home/gabi/NVIDIA-CVE/470CVE/NVIDIA-Linux-x86_64-470.161.03-no-compat32/kernel/nvidia/nv-acpi.c /home/gabi/NVIDIA-CVE/470CVE/NVIDIA-Linux-x86_64-470.182.03-no-compat32/kernel/nvidia/nv-acpi.c
+--- /home/gabi/NVIDIA-CVE/470CVE/NVIDIA-Linux-x86_64-470.161.03-no-compat32/kernel/nvidia/nv-acpi.c	2022-10-19 02:34:11.000000000 +0200
++++ /home/gabi/NVIDIA-CVE/470CVE/NVIDIA-Linux-x86_64-470.182.03-no-compat32/kernel/nvidia/nv-acpi.c	2023-02-24 04:46:55.000000000 +0100
+@@ -24,10 +24,12 @@
+ 
+ static int         nv_acpi_add             (struct acpi_device *);
+ 
+-#if !defined(NV_ACPI_DEVICE_OPS_REMOVE_ARGUMENT_COUNT) || (NV_ACPI_DEVICE_OPS_REMOVE_ARGUMENT_COUNT == 2)
+-static int         nv_acpi_remove_two_args(struct acpi_device *device, int type);
++#if !defined(NV_ACPI_DEVICE_OPS_REMOVE_ARGUMENT_COUNT)
++static void        nv_acpi_remove(struct acpi_device *device);
++#elif (NV_ACPI_DEVICE_OPS_REMOVE_ARGUMENT_COUNT == 2)
++static int         nv_acpi_remove(struct acpi_device *device, int type);
+ #else
+-static int         nv_acpi_remove_one_arg(struct acpi_device *device);
++static int         nv_acpi_remove(struct acpi_device *device);
+ #endif
+ 
+ static void        nv_acpi_event           (acpi_handle, u32, void *);
+@@ -80,11 +82,7 @@
+     .ids = nv_video_device_ids,
+     .ops = {
+         .add = nv_acpi_add,
+-#if !defined(NV_ACPI_DEVICE_OPS_REMOVE_ARGUMENT_COUNT) || (NV_ACPI_DEVICE_OPS_REMOVE_ARGUMENT_COUNT == 2)
+-        .remove = nv_acpi_remove_two_args,
+-#else
+-        .remove = nv_acpi_remove_one_arg,
+-#endif
++        .remove = nv_acpi_remove,
+     },
+ };
+ 
+@@ -342,10 +340,12 @@
+     return 0;
+ }
+ 
+-#if !defined(NV_ACPI_DEVICE_OPS_REMOVE_ARGUMENT_COUNT) || (NV_ACPI_DEVICE_OPS_REMOVE_ARGUMENT_COUNT == 2)
+-static int nv_acpi_remove_two_args(struct acpi_device *device, int type)
++#if !defined(NV_ACPI_DEVICE_OPS_REMOVE_ARGUMENT_COUNT)
++static void nv_acpi_remove(struct acpi_device *device)
++#elif (NV_ACPI_DEVICE_OPS_REMOVE_ARGUMENT_COUNT == 2)
++static int nv_acpi_remove(struct acpi_device *device, int type)
+ #else
+-static int nv_acpi_remove_one_arg(struct acpi_device *device)
++static int nv_acpi_remove(struct acpi_device *device)
+ #endif
+ {
+     /*
+@@ -396,7 +396,9 @@
+         device->driver_data = NULL;
+     }
+ 
++#if defined(NV_ACPI_DEVICE_OPS_REMOVE_ARGUMENT_COUNT)
+     return status;
++#endif
+ }
+ 
+ /*
+diff -ruN /home/gabi/NVIDIA-CVE/470CVE/NVIDIA-Linux-x86_64-470.161.03-no-compat32/kernel/nvidia/nv.c /home/gabi/NVIDIA-CVE/470CVE/NVIDIA-Linux-x86_64-470.182.03-no-compat32/kernel/nvidia/nv.c
+--- /home/gabi/NVIDIA-CVE/470CVE/NVIDIA-Linux-x86_64-470.161.03-no-compat32/kernel/nvidia/nv.c	2022-10-19 02:34:11.000000000 +0200
++++ /home/gabi/NVIDIA-CVE/470CVE/NVIDIA-Linux-x86_64-470.182.03-no-compat32/kernel/nvidia/nv.c	2023-02-24 04:46:55.000000000 +0100
+@@ -144,7 +144,11 @@
+ /* nvos_ functions.. do not take a state device parameter  */
+ static int      nvos_count_devices(void);
+ 
+-static nv_alloc_t  *nvos_create_alloc(struct device *, int);
++
++static nv_alloc_t  *nvos_create_alloc(struct device *, NvU64);
++
++
++
+ static int          nvos_free_alloc(nv_alloc_t *);
+ 
+ /***
+@@ -211,11 +215,20 @@
+ static
+ nv_alloc_t *nvos_create_alloc(
+     struct device *dev,
+-    int num_pages
++
++    NvU64          num_pages
++
++
++
+ )
+ {
+-    nv_alloc_t *at;
+-    unsigned int pt_size, i;
++    nv_alloc_t  *at;
++
++    NvU64        pt_size;
++
++
++
++    unsigned int i;
+ 
+     NV_KMALLOC(at, sizeof(nv_alloc_t));
+     if (at == NULL)
+@@ -227,7 +240,29 @@
+     memset(at, 0, sizeof(nv_alloc_t));
+ 
+     at->dev = dev;
++
+     pt_size = num_pages *  sizeof(nvidia_pte_t *);
++    //
++    // Check for multiplication overflow and check whether num_pages value can fit in at->num_pages.
++    //
++    if ((num_pages != 0) && ((pt_size / num_pages) != sizeof(nvidia_pte_t*)))
++    {
++        nv_printf(NV_DBG_ERRORS, "NVRM: Invalid page table allocation - Number of pages exceeds max value.\n");
++        NV_KFREE(at, sizeof(nv_alloc_t));
++        return NULL;
++    }
++
++    at->num_pages = num_pages;
++    if (at->num_pages != num_pages)
++    {
++        nv_printf(NV_DBG_ERRORS, "NVRM: Invalid page table allocation - requested size overflows.\n");
++        NV_KFREE(at, sizeof(nv_alloc_t));
++        return NULL;
++    }
++
++
++
++
+     if (os_alloc_mem((void **)&at->page_table, pt_size) != NV_OK)
+     {
+         nv_printf(NV_DBG_ERRORS, "NVRM: failed to allocate page table\n");
+@@ -236,7 +271,9 @@
+     }
+ 
+     memset(at->page_table, 0, pt_size);
+-    at->num_pages = num_pages;
++
++
++
+     NV_ATOMIC_SET(at->usage_count, 0);
+ 
+     for (i = 0; i < at->num_pages; i++)
+Binary files /home/gabi/NVIDIA-CVE/470CVE/NVIDIA-Linux-x86_64-470.161.03-no-compat32/kernel/nvidia/nv-kernel.o_binary and /home/gabi/NVIDIA-CVE/470CVE/NVIDIA-Linux-x86_64-470.182.03-no-compat32/kernel/nvidia/nv-kernel.o_binary differ
+diff -ruN /home/gabi/NVIDIA-CVE/470CVE/NVIDIA-Linux-x86_64-470.161.03-no-compat32/kernel/nvidia/os-interface.c /home/gabi/NVIDIA-CVE/470CVE/NVIDIA-Linux-x86_64-470.182.03-no-compat32/kernel/nvidia/os-interface.c
+--- /home/gabi/NVIDIA-CVE/470CVE/NVIDIA-Linux-x86_64-470.161.03-no-compat32/kernel/nvidia/os-interface.c	2022-10-19 02:34:11.000000000 +0200
++++ /home/gabi/NVIDIA-CVE/470CVE/NVIDIA-Linux-x86_64-470.182.03-no-compat32/kernel/nvidia/os-interface.c	2023-02-24 04:46:55.000000000 +0100
+@@ -1127,11 +1127,27 @@
+                 *pFbHeight = registered_fb[i]->var.yres;
+                 *pFbDepth = registered_fb[i]->var.bits_per_pixel;
+                 *pFbPitch = registered_fb[i]->fix.line_length;
+-                break;
++                return;
+             }
+         }
+     }
+-#elif NV_IS_EXPORT_SYMBOL_PRESENT_screen_info
++#endif
++
++    /*
++     * If the screen info is not found in the registered FBs then fallback
++     * to the screen_info structure.
++     *
++     * The SYSFB_SIMPLEFB option, if enabled, marks VGA/VBE/EFI framebuffers as
++     * generic framebuffers so the new generic system-framebuffer drivers can
++     * be used instead. DRM_SIMPLEDRM drives the generic system-framebuffers
++     * device created by SYSFB_SIMPLEFB.
++     *
++     * SYSFB_SIMPLEFB registers a dummy framebuffer which does not contain the
++     * information required by os_get_screen_info(), therefore you need to
++     * fall back onto the screen_info structure.
++     */
++
++#if NV_IS_EXPORT_SYMBOL_PRESENT_screen_info
+     /*
+      * If there is not a framebuffer console, return 0 size.
+      *
+diff -ruN /home/gabi/NVIDIA-CVE/470CVE/NVIDIA-Linux-x86_64-470.161.03-no-compat32/kernel/nvidia-drm/nvidia-drm-connector.c /home/gabi/NVIDIA-CVE/470CVE/NVIDIA-Linux-x86_64-470.182.03-no-compat32/kernel/nvidia-drm/nvidia-drm-connector.c
+--- /home/gabi/NVIDIA-CVE/470CVE/NVIDIA-Linux-x86_64-470.161.03-no-compat32/kernel/nvidia-drm/nvidia-drm-connector.c	2022-10-19 02:03:53.000000000 +0200
++++ /home/gabi/NVIDIA-CVE/470CVE/NVIDIA-Linux-x86_64-470.182.03-no-compat32/kernel/nvidia-drm/nvidia-drm-connector.c	2023-02-24 04:17:29.000000000 +0100
+@@ -42,6 +42,7 @@
+ 
+ #include <drm/drm_atomic.h>
+ #include <drm/drm_atomic_helper.h>
++#include <drm/drm_edid.h>
+ 
+ static void nv_drm_connector_destroy(struct drm_connector *connector)
+ {
+@@ -98,7 +99,11 @@
+             break;
+     }
+ 
++#if defined(NV_DRM_CONNECTOR_HAS_OVERRIDE_EDID)
+     if (connector->override_edid) {
++#else
++    if (drm_edid_override_connector_update(connector) > 0) {
++#endif
+         const struct drm_property_blob *edid = connector->edid_blob_ptr;
+ 
+         if (edid->length <= sizeof(pDetectParams->edid.buffer)) {
+diff -ruN /home/gabi/NVIDIA-CVE/470CVE/NVIDIA-Linux-x86_64-470.161.03-no-compat32/kernel/nvidia-drm/nvidia-drm-drv.c /home/gabi/NVIDIA-CVE/470CVE/NVIDIA-Linux-x86_64-470.182.03-no-compat32/kernel/nvidia-drm/nvidia-drm-drv.c
+--- /home/gabi/NVIDIA-CVE/470CVE/NVIDIA-Linux-x86_64-470.161.03-no-compat32/kernel/nvidia-drm/nvidia-drm-drv.c	2022-10-19 02:03:52.000000000 +0200
++++ /home/gabi/NVIDIA-CVE/470CVE/NVIDIA-Linux-x86_64-470.182.03-no-compat32/kernel/nvidia-drm/nvidia-drm-drv.c	2023-02-24 04:17:28.000000000 +0100
+@@ -240,10 +240,6 @@
+     dev->mode_config.preferred_depth = 24;
+     dev->mode_config.prefer_shadow = 1;
+ 
+-    /* Currently unused. Update when needed. */
+-
+-    dev->mode_config.fb_base = 0;
+-
+ #if defined(NV_DRM_CRTC_STATE_HAS_ASYNC_FLIP) || \
+     defined(NV_DRM_CRTC_STATE_HAS_PAGEFLIP_FLAGS)
+     dev->mode_config.async_page_flip = true;
+diff -ruN /home/gabi/NVIDIA-CVE/470CVE/NVIDIA-Linux-x86_64-470.161.03-no-compat32/kernel/nvidia-drm/nvidia-drm.Kbuild /home/gabi/NVIDIA-CVE/470CVE/NVIDIA-Linux-x86_64-470.182.03-no-compat32/kernel/nvidia-drm/nvidia-drm.Kbuild
+--- /home/gabi/NVIDIA-CVE/470CVE/NVIDIA-Linux-x86_64-470.161.03-no-compat32/kernel/nvidia-drm/nvidia-drm.Kbuild	2022-10-19 02:02:43.000000000 +0200
++++ /home/gabi/NVIDIA-CVE/470CVE/NVIDIA-Linux-x86_64-470.182.03-no-compat32/kernel/nvidia-drm/nvidia-drm.Kbuild	2023-02-24 04:15:29.000000000 +0100
+@@ -116,3 +116,4 @@
+ NV_CONFTEST_TYPE_COMPILE_TESTS += dma_resv_add_fence
+ NV_CONFTEST_TYPE_COMPILE_TESTS += dma_resv_reserve_fences
+ NV_CONFTEST_TYPE_COMPILE_TESTS += reservation_object_reserve_shared_has_num_fences_arg
++NV_CONFTEST_TYPE_COMPILE_TESTS += drm_connector_has_override_edid
+diff -ruN /home/gabi/NVIDIA-CVE/470CVE/NVIDIA-Linux-x86_64-470.161.03-no-compat32/kernel/nvidia-drm/nvidia-drm-modeset.c /home/gabi/NVIDIA-CVE/470CVE/NVIDIA-Linux-x86_64-470.182.03-no-compat32/kernel/nvidia-drm/nvidia-drm-modeset.c
+--- /home/gabi/NVIDIA-CVE/470CVE/NVIDIA-Linux-x86_64-470.161.03-no-compat32/kernel/nvidia-drm/nvidia-drm-modeset.c	2022-10-19 02:03:53.000000000 +0200
++++ /home/gabi/NVIDIA-CVE/470CVE/NVIDIA-Linux-x86_64-470.182.03-no-compat32/kernel/nvidia-drm/nvidia-drm-modeset.c	2023-02-24 04:17:29.000000000 +0100
+@@ -147,16 +147,19 @@
+     const struct NvKmsKapiLayerReplyConfig *layer_reply_config)
+ {
+     int fd = layer_reply_config->postSyncptFd;
++    int ret = 0;
+ 
+     if ((fd >= 0) && (plane_state->fd_user_ptr != NULL)) {
+-        if (put_user(fd, plane_state->fd_user_ptr)) {
+-            return -EFAULT;
++        ret = copy_to_user(plane_state->fd_user_ptr, &fd, sizeof(fd));
++        if (ret != 0) {
++            return ret;
+         }
+ 
+         /*! set back to Null and let set_property specify it again */
+         plane_state->fd_user_ptr = NULL;
+     }
+-    return 0;
++
++    return ret;
+ }
+ 
+ static int __nv_drm_get_syncpt_data(
+Binary files /home/gabi/NVIDIA-CVE/470CVE/NVIDIA-Linux-x86_64-470.161.03-no-compat32/kernel/nvidia-modeset/nv-modeset-kernel.o_binary and /home/gabi/NVIDIA-CVE/470CVE/NVIDIA-Linux-x86_64-470.182.03-no-compat32/kernel/nvidia-modeset/nv-modeset-kernel.o_binary differ
+diff -ruN /home/gabi/NVIDIA-CVE/470CVE/NVIDIA-Linux-x86_64-470.161.03-no-compat32/kernel/nvidia-peermem/nvidia-peermem.Kbuild /home/gabi/NVIDIA-CVE/470CVE/NVIDIA-Linux-x86_64-470.182.03-no-compat32/kernel/nvidia-peermem/nvidia-peermem.Kbuild
+--- /home/gabi/NVIDIA-CVE/470CVE/NVIDIA-Linux-x86_64-470.161.03-no-compat32/kernel/nvidia-peermem/nvidia-peermem.Kbuild	2022-10-19 02:02:43.000000000 +0200
++++ /home/gabi/NVIDIA-CVE/470CVE/NVIDIA-Linux-x86_64-470.182.03-no-compat32/kernel/nvidia-peermem/nvidia-peermem.Kbuild	2023-02-24 04:15:29.000000000 +0100
+@@ -30,8 +30,18 @@
+ # MOFED's Module.symvers is needed for the build
+ # to find the additional ib_* symbols.
+ #
++# Also, MOFED doesn't use kbuild ARCH names.
++# So adapt OFA_ARCH to match MOFED's conventions.
++#
++ifeq ($(ARCH), arm64)
++    OFA_ARCH := aarch64
++else ifeq ($(ARCH), powerpc)
++    OFA_ARCH := ppc64le
++else
++    OFA_ARCH := $(ARCH)
++endif
+ OFA_DIR := /usr/src/ofa_kernel
+-OFA_CANDIDATES = $(OFA_DIR)/$(ARCH)/$(KERNELRELEASE) $(OFA_DIR)/$(KERNELRELEASE) $(OFA_DIR)/default /var/lib/dkms/mlnx-ofed-kernel
++OFA_CANDIDATES = $(OFA_DIR)/$(OFA_ARCH)/$(KERNELRELEASE) $(OFA_DIR)/$(KERNELRELEASE) $(OFA_DIR)/default /var/lib/dkms/mlnx-ofed-kernel
+ MLNX_OFED_KERNEL := $(shell for d in $(OFA_CANDIDATES); do \
+                               if [ -d "$$d" ]; then \
+                                 echo "$$d"; \
+
+
+╔══════════════════════════════════════════╗
+║ cve-2023-25515-25516-r470.diff
+╚══════════════════════════════════════════╝
+diff -ruN /home/gabi/NVIDIA-CVE/470CVE/NVIDIA-Linux-x86_64-470.182.03-no-compat32/kernel/common/inc/nv-mm.h /home/gabi/NVIDIA-CVE/470CVE/NVIDIA-Linux-x86_64-470.199.02-no-compat32/kernel/common/inc/nv-mm.h
+--- /home/gabi/NVIDIA-CVE/470CVE/NVIDIA-Linux-x86_64-470.182.03-no-compat32/kernel/common/inc/nv-mm.h	2023-02-24 04:46:58.000000000 +0100
++++ /home/gabi/NVIDIA-CVE/470CVE/NVIDIA-Linux-x86_64-470.199.02-no-compat32/kernel/common/inc/nv-mm.h	2023-05-11 14:07:29.000000000 +0200
+@@ -270,4 +270,26 @@
+ #endif
+ }
+ 
++#if defined(NV_VM_AREA_STRUCT_HAS_CONST_VM_FLAGS)
++static inline void nv_vm_flags_set(struct vm_area_struct *vma, vm_flags_t flags)
++{
++    vm_flags_set(vma, flags);
++}
++
++static inline void nv_vm_flags_clear(struct vm_area_struct *vma, vm_flags_t flags)
++{
++    vm_flags_clear(vma, flags);
++}
++#else
++static inline void nv_vm_flags_set(struct vm_area_struct *vma, unsigned long flags)
++{
++    vma->vm_flags |= flags;
++}
++
++static inline void nv_vm_flags_clear(struct vm_area_struct *vma, unsigned long flags)
++{
++    vma->vm_flags &= ~flags;
++}
++#endif
++
+ #endif // __NV_MM_H__
+diff -ruN /home/gabi/NVIDIA-CVE/470CVE/NVIDIA-Linux-x86_64-470.182.03-no-compat32/kernel/conftest.sh /home/gabi/NVIDIA-CVE/470CVE/NVIDIA-Linux-x86_64-470.199.02-no-compat32/kernel/conftest.sh
+--- /home/gabi/NVIDIA-CVE/470CVE/NVIDIA-Linux-x86_64-470.182.03-no-compat32/kernel/conftest.sh	2023-02-24 04:14:48.000000000 +0100
++++ /home/gabi/NVIDIA-CVE/470CVE/NVIDIA-Linux-x86_64-470.199.02-no-compat32/kernel/conftest.sh	2023-05-11 13:41:23.000000000 +0200
+@@ -4828,6 +4828,49 @@
+             compile_check_conftest "$CODE" "NV_DRM_CONNECTOR_HAS_OVERRIDE_EDID" "" "types"
+         ;;
+ 
++        vm_area_struct_has_const_vm_flags)
++            #
++            # Determine if the 'vm_area_struct' structure has
++            # const 'vm_flags'.
++            #
++            # A union of '__vm_flags' and 'const vm_flags' was added 
++            # by commit bc292ab00f6c ("mm: introduce vma->vm_flags
++            # wrapper functions") in mm-stable branch (2023-02-09)
++            # of the akpm/mm maintainer tree.
++            #
++            CODE="
++            #include <linux/mm_types.h>
++            int conftest_vm_area_struct_has_const_vm_flags(void) {
++                return offsetof(struct vm_area_struct, __vm_flags);
++            }"
++
++            compile_check_conftest "$CODE" "NV_VM_AREA_STRUCT_HAS_CONST_VM_FLAGS" "" "types"
++        ;;
++
++        drm_driver_has_dumb_destroy)
++            #
++            # Determine if the 'drm_driver' structure has a 'dumb_destroy'
++            # function pointer.
++            #
++            # Removed by commit 96a7b60f6ddb2 ("drm: remove dumb_destroy
++            # callback") in v6.3 linux-next (2023-02-10).
++            #
++            CODE="
++            #if defined(NV_DRM_DRMP_H_PRESENT)
++            #include <drm/drmP.h>
++            #endif
++
++            #if defined(NV_DRM_DRM_DRV_H_PRESENT)
++            #include <drm/drm_drv.h>
++            #endif
++
++            int conftest_drm_driver_has_dumb_destroy(void) {
++                return offsetof(struct drm_driver, dumb_destroy);
++            }"
++
++            compile_check_conftest "$CODE" "NV_DRM_DRIVER_HAS_DUMB_DESTROY" "" "types"
++        ;;
++
+         # When adding a new conftest entry, please use the correct format for
+         # specifying the relevant upstream Linux kernel commit.
+         #
+diff -ruN /home/gabi/NVIDIA-CVE/470CVE/NVIDIA-Linux-x86_64-470.182.03-no-compat32/kernel/Kbuild /home/gabi/NVIDIA-CVE/470CVE/NVIDIA-Linux-x86_64-470.199.02-no-compat32/kernel/Kbuild
+--- /home/gabi/NVIDIA-CVE/470CVE/NVIDIA-Linux-x86_64-470.182.03-no-compat32/kernel/Kbuild	2023-02-24 04:46:54.000000000 +0100
++++ /home/gabi/NVIDIA-CVE/470CVE/NVIDIA-Linux-x86_64-470.199.02-no-compat32/kernel/Kbuild	2023-05-11 14:07:27.000000000 +0200
+@@ -69,7 +69,7 @@
+ EXTRA_CFLAGS += -I$(src)/common/inc
+ EXTRA_CFLAGS += -I$(src)
+ EXTRA_CFLAGS += -Wall -MD $(DEFINES) $(INCLUDES) -Wno-cast-qual -Wno-error -Wno-format-extra-args
+-EXTRA_CFLAGS += -D__KERNEL__ -DMODULE -DNVRM -DNV_VERSION_STRING=\"470.182.03\" -Wno-unused-function -Wuninitialized -fno-strict-aliasing -mno-red-zone -mcmodel=kernel -DNV_UVM_ENABLE
++EXTRA_CFLAGS += -D__KERNEL__ -DMODULE -DNVRM -DNV_VERSION_STRING=\"470.199.02\" -Wno-unused-function -Wuninitialized -fno-strict-aliasing -mno-red-zone -mcmodel=kernel -DNV_UVM_ENABLE
+ EXTRA_CFLAGS += $(call cc-option,-Werror=undef,)
+ EXTRA_CFLAGS += -DNV_SPECTRE_V2=$(NV_SPECTRE_V2)
+ EXTRA_CFLAGS += -DNV_KERNEL_INTERFACE_LAYER
+diff -ruN /home/gabi/NVIDIA-CVE/470CVE/NVIDIA-Linux-x86_64-470.182.03-no-compat32/kernel/nvidia/nvidia.Kbuild /home/gabi/NVIDIA-CVE/470CVE/NVIDIA-Linux-x86_64-470.199.02-no-compat32/kernel/nvidia/nvidia.Kbuild
+--- /home/gabi/NVIDIA-CVE/470CVE/NVIDIA-Linux-x86_64-470.182.03-no-compat32/kernel/nvidia/nvidia.Kbuild	2023-02-24 04:46:54.000000000 +0100
++++ /home/gabi/NVIDIA-CVE/470CVE/NVIDIA-Linux-x86_64-470.199.02-no-compat32/kernel/nvidia/nvidia.Kbuild	2023-05-11 14:07:27.000000000 +0200
+@@ -217,6 +217,7 @@
+ NV_CONFTEST_TYPE_COMPILE_TESTS += mm_has_mmap_lock
+ NV_CONFTEST_TYPE_COMPILE_TESTS += pci_channel_state
+ NV_CONFTEST_TYPE_COMPILE_TESTS += num_registered_fb
++NV_CONFTEST_TYPE_COMPILE_TESTS += vm_area_struct_has_const_vm_flags
+ 
+ NV_CONFTEST_GENERIC_COMPILE_TESTS += dom0_kernel_present
+ NV_CONFTEST_GENERIC_COMPILE_TESTS += nvidia_vgpu_kvm_build
+Binary files /home/gabi/NVIDIA-CVE/470CVE/NVIDIA-Linux-x86_64-470.182.03-no-compat32/kernel/nvidia/nv-kernel.o_binary and /home/gabi/NVIDIA-CVE/470CVE/NVIDIA-Linux-x86_64-470.199.02-no-compat32/kernel/nvidia/nv-kernel.o_binary differ
+diff -ruN /home/gabi/NVIDIA-CVE/470CVE/NVIDIA-Linux-x86_64-470.182.03-no-compat32/kernel/nvidia/nv-mmap.c /home/gabi/NVIDIA-CVE/470CVE/NVIDIA-Linux-x86_64-470.199.02-no-compat32/kernel/nvidia/nv-mmap.c
+--- /home/gabi/NVIDIA-CVE/470CVE/NVIDIA-Linux-x86_64-470.182.03-no-compat32/kernel/nvidia/nv-mmap.c	2023-02-24 04:46:55.000000000 +0100
++++ /home/gabi/NVIDIA-CVE/470CVE/NVIDIA-Linux-x86_64-470.199.02-no-compat32/kernel/nvidia/nv-mmap.c	2023-05-11 14:07:46.000000000 +0200
+@@ -447,7 +447,7 @@
+     }
+ 
+     // Needed for the linux kernel for mapping compound pages
+-    vma->vm_flags |= VM_MIXEDMAP;
++    nv_vm_flags_set(vma, VM_MIXEDMAP);
+ 
+     for (i = 0, addr = mmap_context->page_array[0]; i < pages;
+          addr = mmap_context->page_array[++i], start += PAGE_SIZE)
+@@ -596,7 +596,7 @@
+         }
+         up(&nvl->mmap_lock);
+ 
+-        vma->vm_flags |= VM_IO | VM_PFNMAP | VM_DONTEXPAND;
++        nv_vm_flags_set(vma, VM_IO | VM_PFNMAP | VM_DONTEXPAND);
+     }
+     else
+     {
+@@ -663,15 +663,15 @@
+ 
+         NV_PRINT_AT(NV_DBG_MEMINFO, at);
+ 
+-        vma->vm_flags |= (VM_IO | VM_LOCKED | VM_RESERVED);
+-        vma->vm_flags |= (VM_DONTEXPAND | VM_DONTDUMP);
++        nv_vm_flags_set(vma, VM_IO | VM_LOCKED | VM_RESERVED);
++        nv_vm_flags_set(vma, VM_DONTEXPAND | VM_DONTDUMP);
+     }
+ 
+     if ((prot & NV_PROTECT_WRITEABLE) == 0)
+     {
+         vma->vm_page_prot = NV_PGPROT_READ_ONLY(vma->vm_page_prot);
+-        vma->vm_flags &= ~VM_WRITE;
+-        vma->vm_flags &= ~VM_MAYWRITE;
++        nv_vm_flags_clear(vma, VM_WRITE);
++        nv_vm_flags_clear(vma, VM_MAYWRITE);
+     }
+ 
+     vma->vm_ops = &nv_vm_ops;
+diff -ruN /home/gabi/NVIDIA-CVE/470CVE/NVIDIA-Linux-x86_64-470.182.03-no-compat32/kernel/nvidia-drm/nvidia-drm-drv.c /home/gabi/NVIDIA-CVE/470CVE/NVIDIA-Linux-x86_64-470.199.02-no-compat32/kernel/nvidia-drm/nvidia-drm-drv.c
+--- /home/gabi/NVIDIA-CVE/470CVE/NVIDIA-Linux-x86_64-470.182.03-no-compat32/kernel/nvidia-drm/nvidia-drm-drv.c	2023-02-24 04:17:28.000000000 +0100
++++ /home/gabi/NVIDIA-CVE/470CVE/NVIDIA-Linux-x86_64-470.199.02-no-compat32/kernel/nvidia-drm/nvidia-drm-drv.c	2023-05-11 13:45:05.000000000 +0200
+@@ -873,7 +873,9 @@
+ 
+     nv_drm_driver.dumb_create      = nv_drm_dumb_create;
+     nv_drm_driver.dumb_map_offset  = nv_drm_dumb_map_offset;
++#if defined(NV_DRM_DRIVER_HAS_DUMB_DESTROY)
+     nv_drm_driver.dumb_destroy     = nv_drm_dumb_destroy;
++#endif /* NV_DRM_DRIVER_HAS_DUMB_DESTROY */
+ #endif /* NV_DRM_ATOMIC_MODESET_AVAILABLE */
+ }
+ 
+diff -ruN /home/gabi/NVIDIA-CVE/470CVE/NVIDIA-Linux-x86_64-470.182.03-no-compat32/kernel/nvidia-drm/nvidia-drm-gem.c /home/gabi/NVIDIA-CVE/470CVE/NVIDIA-Linux-x86_64-470.199.02-no-compat32/kernel/nvidia-drm/nvidia-drm-gem.c
+--- /home/gabi/NVIDIA-CVE/470CVE/NVIDIA-Linux-x86_64-470.182.03-no-compat32/kernel/nvidia-drm/nvidia-drm-gem.c	2023-02-24 04:17:29.000000000 +0100
++++ /home/gabi/NVIDIA-CVE/470CVE/NVIDIA-Linux-x86_64-470.199.02-no-compat32/kernel/nvidia-drm/nvidia-drm-gem.c	2023-05-11 13:45:06.000000000 +0200
+@@ -297,7 +297,7 @@
+             ret = -EINVAL;
+             goto done;
+         }
+-        vma->vm_flags &= ~VM_MAYWRITE;
++        nv_vm_flags_clear(vma, VM_MAYWRITE);
+     }
+ #endif
+ 
+diff -ruN /home/gabi/NVIDIA-CVE/470CVE/NVIDIA-Linux-x86_64-470.182.03-no-compat32/kernel/nvidia-drm/nvidia-drm-gem-nvkms-memory.c /home/gabi/NVIDIA-CVE/470CVE/NVIDIA-Linux-x86_64-470.199.02-no-compat32/kernel/nvidia-drm/nvidia-drm-gem-nvkms-memory.c
+--- /home/gabi/NVIDIA-CVE/470CVE/NVIDIA-Linux-x86_64-470.182.03-no-compat32/kernel/nvidia-drm/nvidia-drm-gem-nvkms-memory.c	2023-02-24 04:17:29.000000000 +0100
++++ /home/gabi/NVIDIA-CVE/470CVE/NVIDIA-Linux-x86_64-470.199.02-no-compat32/kernel/nvidia-drm/nvidia-drm-gem-nvkms-memory.c	2023-05-11 13:45:06.000000000 +0200
+@@ -193,7 +193,7 @@
+                 nv_dev,
+                 "Failed to get memory pages for NvKmsKapiMemory 0x%p",
+                 nv_gem->pMemory);
+-        return NULL;
++        return ERR_PTR(-ENOMEM);
+     }
+ 
+     sg_table = nv_drm_prime_pages_to_sg(nv_dev->dev,
+@@ -532,11 +532,13 @@
+     return ret;
+ }
+ 
++#if defined(NV_DRM_DRIVER_HAS_DUMB_DESTROY)
+ int nv_drm_dumb_destroy(struct drm_file *file,
+                         struct drm_device *dev,
+                         uint32_t handle)
+ {
+     return drm_gem_handle_delete(file, handle);
+ }
++#endif /* NV_DRM_DRIVER_HAS_DUMB_DESTROY */
+ 
+ #endif
+diff -ruN /home/gabi/NVIDIA-CVE/470CVE/NVIDIA-Linux-x86_64-470.182.03-no-compat32/kernel/nvidia-drm/nvidia-drm-gem-nvkms-memory.h /home/gabi/NVIDIA-CVE/470CVE/NVIDIA-Linux-x86_64-470.199.02-no-compat32/kernel/nvidia-drm/nvidia-drm-gem-nvkms-memory.h
+--- /home/gabi/NVIDIA-CVE/470CVE/NVIDIA-Linux-x86_64-470.182.03-no-compat32/kernel/nvidia-drm/nvidia-drm-gem-nvkms-memory.h	2023-02-24 04:17:28.000000000 +0100
++++ /home/gabi/NVIDIA-CVE/470CVE/NVIDIA-Linux-x86_64-470.199.02-no-compat32/kernel/nvidia-drm/nvidia-drm-gem-nvkms-memory.h	2023-05-11 13:45:05.000000000 +0200
+@@ -94,9 +94,11 @@
+                            struct drm_device *dev, uint32_t handle,
+                            uint64_t *offset);
+ 
++#if defined(NV_DRM_DRIVER_HAS_DUMB_DESTROY)
+ int nv_drm_dumb_destroy(struct drm_file *file,
+                         struct drm_device *dev,
+                         uint32_t handle);
++#endif /* NV_DRM_DRIVER_HAS_DUMB_DESTROY */
+ 
+ struct drm_gem_object *nv_drm_gem_nvkms_prime_import(
+     struct drm_device *dev,
+diff -ruN /home/gabi/NVIDIA-CVE/470CVE/NVIDIA-Linux-x86_64-470.182.03-no-compat32/kernel/nvidia-drm/nvidia-drm-gem-user-memory.c /home/gabi/NVIDIA-CVE/470CVE/NVIDIA-Linux-x86_64-470.199.02-no-compat32/kernel/nvidia-drm/nvidia-drm-gem-user-memory.c
+--- /home/gabi/NVIDIA-CVE/470CVE/NVIDIA-Linux-x86_64-470.182.03-no-compat32/kernel/nvidia-drm/nvidia-drm-gem-user-memory.c	2023-02-24 04:17:29.000000000 +0100
++++ /home/gabi/NVIDIA-CVE/470CVE/NVIDIA-Linux-x86_64-470.199.02-no-compat32/kernel/nvidia-drm/nvidia-drm-gem-user-memory.c	2023-05-11 13:45:06.000000000 +0200
+@@ -92,9 +92,9 @@
+         return -EINVAL;
+     }
+ 
+-    vma->vm_flags &= ~VM_PFNMAP;
+-    vma->vm_flags &= ~VM_IO;
+-    vma->vm_flags |= VM_MIXEDMAP;
++    nv_vm_flags_clear(vma, VM_PFNMAP);
++    nv_vm_flags_clear(vma, VM_IO);
++    nv_vm_flags_set(vma, VM_MIXEDMAP);
+ 
+     return 0;
+ }
+diff -ruN /home/gabi/NVIDIA-CVE/470CVE/NVIDIA-Linux-x86_64-470.182.03-no-compat32/kernel/nvidia-drm/nvidia-drm.Kbuild /home/gabi/NVIDIA-CVE/470CVE/NVIDIA-Linux-x86_64-470.199.02-no-compat32/kernel/nvidia-drm/nvidia-drm.Kbuild
+--- /home/gabi/NVIDIA-CVE/470CVE/NVIDIA-Linux-x86_64-470.182.03-no-compat32/kernel/nvidia-drm/nvidia-drm.Kbuild	2023-02-24 04:15:29.000000000 +0100
++++ /home/gabi/NVIDIA-CVE/470CVE/NVIDIA-Linux-x86_64-470.199.02-no-compat32/kernel/nvidia-drm/nvidia-drm.Kbuild	2023-05-11 13:43:02.000000000 +0200
+@@ -117,3 +117,5 @@
+ NV_CONFTEST_TYPE_COMPILE_TESTS += dma_resv_reserve_fences
+ NV_CONFTEST_TYPE_COMPILE_TESTS += reservation_object_reserve_shared_has_num_fences_arg
+ NV_CONFTEST_TYPE_COMPILE_TESTS += drm_connector_has_override_edid
++NV_CONFTEST_TYPE_COMPILE_TESTS += vm_area_struct_has_const_vm_flags
++NV_CONFTEST_TYPE_COMPILE_TESTS += drm_driver_has_dumb_destroy
+Binary files /home/gabi/NVIDIA-CVE/470CVE/NVIDIA-Linux-x86_64-470.182.03-no-compat32/kernel/nvidia-modeset/nv-modeset-kernel.o_binary and /home/gabi/NVIDIA-CVE/470CVE/NVIDIA-Linux-x86_64-470.199.02-no-compat32/kernel/nvidia-modeset/nv-modeset-kernel.o_binary differ
+diff -ruN /home/gabi/NVIDIA-CVE/470CVE/NVIDIA-Linux-x86_64-470.182.03-no-compat32/kernel/nvidia-uvm/nvidia-uvm.Kbuild /home/gabi/NVIDIA-CVE/470CVE/NVIDIA-Linux-x86_64-470.199.02-no-compat32/kernel/nvidia-uvm/nvidia-uvm.Kbuild
+--- /home/gabi/NVIDIA-CVE/470CVE/NVIDIA-Linux-x86_64-470.182.03-no-compat32/kernel/nvidia-uvm/nvidia-uvm.Kbuild	2023-02-24 04:46:54.000000000 +0100
++++ /home/gabi/NVIDIA-CVE/470CVE/NVIDIA-Linux-x86_64-470.199.02-no-compat32/kernel/nvidia-uvm/nvidia-uvm.Kbuild	2023-05-11 14:07:27.000000000 +0200
+@@ -117,3 +117,4 @@
+ NV_CONFTEST_TYPE_COMPILE_TESTS += proc_ops
+ NV_CONFTEST_TYPE_COMPILE_TESTS += timespec64
+ NV_CONFTEST_TYPE_COMPILE_TESTS += mm_has_mmap_lock
++NV_CONFTEST_TYPE_COMPILE_TESTS += vm_area_struct_has_const_vm_flags
+diff -ruN /home/gabi/NVIDIA-CVE/470CVE/NVIDIA-Linux-x86_64-470.182.03-no-compat32/kernel/nvidia-uvm/uvm.c /home/gabi/NVIDIA-CVE/470CVE/NVIDIA-Linux-x86_64-470.199.02-no-compat32/kernel/nvidia-uvm/uvm.c
+--- /home/gabi/NVIDIA-CVE/470CVE/NVIDIA-Linux-x86_64-470.182.03-no-compat32/kernel/nvidia-uvm/uvm.c	2023-02-24 04:47:02.000000000 +0100
++++ /home/gabi/NVIDIA-CVE/470CVE/NVIDIA-Linux-x86_64-470.199.02-no-compat32/kernel/nvidia-uvm/uvm.c	2023-05-11 14:07:32.000000000 +0200
+@@ -812,7 +812,7 @@
+     // Using VM_DONTCOPY would be nice, but madvise(MADV_DOFORK) can reset that
+     // so we have to handle vm_open on fork anyway. We could disable MADV_DOFORK
+     // with VM_IO, but that causes other mapping issues.
+-    vma->vm_flags |= VM_MIXEDMAP | VM_DONTEXPAND;
++    nv_vm_flags_set(vma, VM_MIXEDMAP | VM_DONTEXPAND);
+ 
+     vma->vm_ops = &uvm_vm_ops_managed;
+ 
+
+
+╔══════════════════════════════════════════╗
+║ cve-2023-31022-r470.diff
+╚══════════════════════════════════════════╝
+diff -ruN /home/gabi/NVIDIA-CVE/470CVE/NVIDIA-Linux-x86_64-470.199.02-no-compat32/kernel/common/inc/nv-mm.h /home/gabi/NVIDIA-CVE/470CVE/NVIDIA-Linux-x86_64-470.223.02-no-compat32/kernel/common/inc/nv-mm.h
+--- /home/gabi/NVIDIA-CVE/470CVE/NVIDIA-Linux-x86_64-470.199.02-no-compat32/kernel/common/inc/nv-mm.h	2023-05-11 14:07:29.000000000 +0200
++++ /home/gabi/NVIDIA-CVE/470CVE/NVIDIA-Linux-x86_64-470.223.02-no-compat32/kernel/common/inc/nv-mm.h	2023-10-07 17:54:10.000000000 +0200
+@@ -1,5 +1,5 @@
+ /*******************************************************************************
+-    Copyright (c) 2016-2017 NVIDIA Corporation
++    Copyright (c) 2016-2023 NVIDIA Corporation
+ 
+     Permission is hereby granted, free of charge, to any person obtaining a copy
+     of this software and associated documentation files (the "Software"), to
+@@ -29,6 +29,8 @@
+ typedef int vm_fault_t;
+ #endif
+ 
++#include <linux/mm.h>
++#include <linux/sched.h>
+ /* get_user_pages
+  *
+  * The 8-argument version of get_user_pages was deprecated by commit
+@@ -45,58 +47,39 @@
+  * commit 8e50b8b07f462ab4b91bc1491b1c91bd75e4ad40 which cherry-picked the
+  * replacement of the write and force parameters with gup_flags
+  *
++ * Removed vmas parameter from get_user_pages() by commit 7bbf9c8c99
++ * ("mm/gup: remove unused vmas parameter from get_user_pages()")
++ * in linux-next, expected in v6.5-rc1 (2023-05-17)
++ *
+  */
+ 
+-#if defined(NV_GET_USER_PAGES_HAS_TASK_STRUCT)
+-    #if defined(NV_GET_USER_PAGES_HAS_WRITE_AND_FORCE_ARGS)
+-        #define NV_GET_USER_PAGES(start, nr_pages, write, force, pages, vmas) \
+-            get_user_pages(current, current->mm, start, nr_pages, write, force, pages, vmas)
+-    #else
+-        #include <linux/mm.h>
+-        #include <linux/sched.h>
+-
+-        static inline long NV_GET_USER_PAGES(unsigned long start,
+-                                             unsigned long nr_pages,
+-                                             int write,
+-                                             int force,
+-                                             struct page **pages,
+-                                             struct vm_area_struct **vmas)
+-        {
+-            unsigned int flags = 0;
+-
+-            if (write)
+-                flags |= FOLL_WRITE;
+-            if (force)
+-                flags |= FOLL_FORCE;
+-
+-            return get_user_pages(current, current->mm, start, nr_pages, flags,
+-                                  pages, vmas);
+-        }
+-    #endif
++#if defined(NV_GET_USER_PAGES_HAS_ARGS_FLAGS)
++    #define NV_GET_USER_PAGES(start, nr_pages, flags, pages, vmas) \
++        get_user_pages(start, nr_pages, flags, pages)
++#elif defined(NV_GET_USER_PAGES_HAS_ARGS_FLAGS_VMAS)
++    #define NV_GET_USER_PAGES get_user_pages
++#elif defined(NV_GET_USER_PAGES_HAS_ARGS_TSK_FLAGS_VMAS)
++    #define NV_GET_USER_PAGES(start, nr_pages, flags, pages, vmas) \
++        get_user_pages(current, current->mm, start, nr_pages, flags, pages, vmas)
+ #else
+-    #if defined(NV_GET_USER_PAGES_HAS_WRITE_AND_FORCE_ARGS)
+-        #define NV_GET_USER_PAGES get_user_pages
+-    #else
+-        #include <linux/mm.h>
+-
+-        static inline long NV_GET_USER_PAGES(unsigned long start,
+-                                             unsigned long nr_pages,
+-                                             int write,
+-                                             int force,
+-                                             struct page **pages,
+-                                             struct vm_area_struct **vmas)
+-        {
+-            unsigned int flags = 0;
++    static inline long NV_GET_USER_PAGES(unsigned long start,
++                                         unsigned long nr_pages,
++                                         unsigned int flags,
++                                         struct page **pages,
++                                         struct vm_area_struct **vmas)
++    {
++        int write = flags & FOLL_WRITE;
++        int force = flags & FOLL_FORCE;
+ 
+-            if (write)
+-                flags |= FOLL_WRITE;
+-            if (force)
+-                flags |= FOLL_FORCE;
+-
+-            return get_user_pages(start, nr_pages, flags, pages, vmas);
+-        }
+-    #endif
+-#endif
++    #if defined(NV_GET_USER_PAGES_HAS_ARGS_WRITE_FORCE_VMAS)
++        return get_user_pages(start, nr_pages, write, force, pages, vmas);
++    #else
++        // NV_GET_USER_PAGES_HAS_ARGS_TSK_WRITE_FORCE_VMAS
++        return get_user_pages(current, current->mm, start, nr_pages, write,
++                              force, pages, vmas);
++    #endif // NV_GET_USER_PAGES_HAS_ARGS_WRITE_FORCE_VMAS
++    }
++#endif // NV_GET_USER_PAGES_HAS_ARGS_FLAGS
+ 
+ /*
+  * get_user_pages_remote() was added by commit 1e9877902dc7
+@@ -128,74 +111,66 @@
+  * commit 64019a2e467a ("mm/gup: remove task_struct pointer for
+  * all gup code") in v5.9-rc1 (2020-08-11).
+  *
++ * Removed vmas parameter from get_user_pages_remote() by commit a4bde14d549 
++ * ("mm/gup: remove vmas parameter from get_user_pages_remote()")
++ * in linux-next, expected in v6.5-rc1 (2023-05-14)
++ *
+  */
+ 
+ #if defined(NV_GET_USER_PAGES_REMOTE_PRESENT)
+-    #if defined(NV_GET_USER_PAGES_REMOTE_HAS_WRITE_AND_FORCE_ARGS)
+-        #define NV_GET_USER_PAGES_REMOTE    get_user_pages_remote
++    #if defined(NV_GET_USER_PAGES_REMOTE_HAS_ARGS_FLAGS_LOCKED)
++        #define NV_GET_USER_PAGES_REMOTE(mm, start, nr_pages, flags, pages, vmas, locked) \
++            get_user_pages_remote(mm, start, nr_pages, flags, pages, locked)
++
++    #elif defined(NV_GET_USER_PAGES_REMOTE_HAS_ARGS_FLAGS_LOCKED_VMAS)
++        #define NV_GET_USER_PAGES_REMOTE get_user_pages_remote
++
++    #elif defined(NV_GET_USER_PAGES_REMOTE_HAS_ARGS_TSK_FLAGS_LOCKED_VMAS)
++        #define NV_GET_USER_PAGES_REMOTE(mm, start, nr_pages, flags, pages, vmas, locked) \
++            get_user_pages_remote(NULL, mm, start, nr_pages, flags, pages, vmas, locked)
++
++    #elif defined(NV_GET_USER_PAGES_REMOTE_HAS_ARGS_TSK_FLAGS_VMAS)
++        #define NV_GET_USER_PAGES_REMOTE(mm, start, nr_pages, flags, pages, vmas, locked) \
++            get_user_pages_remote(NULL, mm, start, nr_pages, flags, pages, vmas)
++
+     #else
+-        static inline long NV_GET_USER_PAGES_REMOTE(struct task_struct *tsk,
+-                                                    struct mm_struct *mm,
++        // NV_GET_USER_PAGES_REMOTE_HAS_ARGS_TSK_WRITE_FORCE_VMAS
++        static inline long NV_GET_USER_PAGES_REMOTE(struct mm_struct *mm,
+                                                     unsigned long start,
+                                                     unsigned long nr_pages,
+-                                                    int write,
+-                                                    int force,
++                                                    unsigned int flags,
+                                                     struct page **pages,
+-                                                    struct vm_area_struct **vmas)
++                                                    struct vm_area_struct **vmas,
++                                                    int *locked)
+         {
+-            unsigned int flags = 0;
+-
+-            if (write)
+-                flags |= FOLL_WRITE;
+-            if (force)
+-                flags |= FOLL_FORCE;
+-
+-        #if defined(NV_GET_USER_PAGES_REMOTE_HAS_LOCKED_ARG)
+-            #if defined (NV_GET_USER_PAGES_REMOTE_HAS_TSK_ARG)
+-               return get_user_pages_remote(tsk, mm, start, nr_pages, flags,
+-                                            pages, vmas, NULL);
+-            #else
+-               return get_user_pages_remote(mm, start, nr_pages, flags,
+-                                            pages, vmas, NULL);
+-            #endif
+-
+-        #else
+-
+-               return get_user_pages_remote(tsk, mm, start, nr_pages, flags,
+-                                            pages, vmas);
+-
+-        #endif
++            int write = flags & FOLL_WRITE;
++            int force = flags & FOLL_FORCE;
+ 
++            return get_user_pages_remote(NULL, mm, start, nr_pages, write, force,
++                                         pages, vmas);
+         }
+-    #endif
++    #endif // NV_GET_USER_PAGES_REMOTE_HAS_ARGS_FLAGS_LOCKED
+ #else
+-    #if defined(NV_GET_USER_PAGES_HAS_WRITE_AND_FORCE_ARGS)
+-        #define NV_GET_USER_PAGES_REMOTE    get_user_pages
+-    #else
+-        #include <linux/mm.h>
+-        #include <linux/sched.h>
+-
+-        static inline long NV_GET_USER_PAGES_REMOTE(struct task_struct *tsk,
+-                                                    struct mm_struct *mm,
++    #if defined(NV_GET_USER_PAGES_HAS_ARGS_TSK_WRITE_FORCE_VMAS)
++        static inline long NV_GET_USER_PAGES_REMOTE(struct mm_struct *mm,
+                                                     unsigned long start,
+                                                     unsigned long nr_pages,
+-                                                    int write,
+-                                                    int force,
++                                                    unsigned int flags,
+                                                     struct page **pages,
+-                                                    struct vm_area_struct **vmas)
++                                                    struct vm_area_struct **vmas,
++                                                    int *locked)
+         {
+-            unsigned int flags = 0;
++            int write = flags & FOLL_WRITE;
++            int force = flags & FOLL_FORCE;
+ 
+-            if (write)
+-                flags |= FOLL_WRITE;
+-            if (force)
+-                flags |= FOLL_FORCE;
+-
+-            return get_user_pages(tsk, mm, start, nr_pages, flags, pages, vmas);
++            return get_user_pages(NULL, mm, start, nr_pages, write, force, pages, vmas);
+         }
+-    #endif
+-#endif
+ 
++    #else
++        #define NV_GET_USER_PAGES_REMOTE(mm, start, nr_pages, flags, pages, vmas, locked) \
++            get_user_pages(NULL, mm, start, nr_pages, flags, pages, vmas)
++    #endif // NV_GET_USER_PAGES_HAS_ARGS_TSK_WRITE_FORCE_VMAS
++#endif // NV_GET_USER_PAGES_REMOTE_PRESENT
+ 
+ /*
+  * The .virtual_address field was effectively renamed to .address, by these
+diff -ruN /home/gabi/NVIDIA-CVE/470CVE/NVIDIA-Linux-x86_64-470.199.02-no-compat32/kernel/conftest.sh /home/gabi/NVIDIA-CVE/470CVE/NVIDIA-Linux-x86_64-470.223.02-no-compat32/kernel/conftest.sh
+--- /home/gabi/NVIDIA-CVE/470CVE/NVIDIA-Linux-x86_64-470.199.02-no-compat32/kernel/conftest.sh	2023-05-11 13:41:23.000000000 +0200
++++ /home/gabi/NVIDIA-CVE/470CVE/NVIDIA-Linux-x86_64-470.223.02-no-compat32/kernel/conftest.sh	2023-10-07 17:24:48.000000000 +0200
+@@ -442,6 +442,9 @@
+             #if defined(NV_ASM_PGTABLE_TYPES_H_PRESENT)
+             #include <asm/pgtable_types.h>
+             #endif
++            #if defined(NV_ASM_PAGE_H_PRESENT)
++            #include <asm/page.h>
++            #endif
+             #include <asm/set_memory.h>
+             #else
+             #include <asm/cacheflush.h>
+@@ -464,6 +467,9 @@
+             #if defined(NV_ASM_PGTABLE_TYPES_H_PRESENT)
+             #include <asm/pgtable_types.h>
+             #endif
++            #if defined(NV_ASM_PAGE_H_PRESENT)
++            #include <asm/page.h>
++            #endif
+             #include <asm/set_memory.h>
+             #else
+             #include <asm/cacheflush.h>
+@@ -521,6 +527,9 @@
+             #if defined(NV_ASM_PGTABLE_TYPES_H_PRESENT)
+             #include <asm/pgtable_types.h>
+             #endif
++            #if defined(NV_ASM_PAGE_H_PRESENT)
++            #include <asm/page.h>
++            #endif
+             #include <asm/set_memory.h>
+             #else
+             #include <asm/cacheflush.h>
+@@ -548,6 +557,9 @@
+             #if defined(NV_ASM_PGTABLE_TYPES_H_PRESENT)
+             #include <asm/pgtable_types.h>
+             #endif
++            #if defined(NV_ASM_PAGE_H_PRESENT)
++            #include <asm/page.h>
++            #endif
+             #include <asm/set_memory.h>
+             #else
+             #include <asm/cacheflush.h>
+@@ -2536,13 +2548,55 @@
+             # commit 768ae309a961 ("mm: replace get_user_pages() write/force
+             # parameters with gup_flags") in v4.9 (2016-10-13)
+             #
++            # Removed vmas parameter from get_user_pages() by commit 7bbf9c8c99
++            # ("mm/gup: remove unused vmas parameter from get_user_pages()")
++            # in linux-next, expected in v6.5-rc1
++            #
+             # linux-4.4.168 cherry-picked commit 768ae309a961 without
+             # c12d2da56d0e which is covered in Conftest #3.
+             #
++
++            #
++            # This function sets the NV_GET_USER_PAGES_* macros as per the below
++            # passing conftest's
++            #
++            set_get_user_pages_defines () {
++                if [ "$1" = "NV_GET_USER_PAGES_HAS_ARGS_WRITE_FORCE_VMAS" ]; then
++                    echo "#define NV_GET_USER_PAGES_HAS_ARGS_WRITE_FORCE_VMAS" | append_conftest "functions"
++                else
++                    echo "#undef NV_GET_USER_PAGES_HAS_ARGS_WRITE_FORCE_VMAS" | append_conftest "functions"
++                fi
++
++                if [ "$1" = "NV_GET_USER_PAGES_HAS_ARGS_TSK_WRITE_FORCE_VMAS" ]; then
++                    echo "#define NV_GET_USER_PAGES_HAS_ARGS_TSK_WRITE_FORCE_VMAS" | append_conftest "functions"
++                else
++                    echo "#undef NV_GET_USER_PAGES_HAS_ARGS_TSK_WRITE_FORCE_VMAS" | append_conftest "functions"
++                fi
++
++                if [ "$1" = "NV_GET_USER_PAGES_HAS_ARGS_TSK_FLAGS_VMAS" ]; then
++                    echo "#define NV_GET_USER_PAGES_HAS_ARGS_TSK_FLAGS_VMAS" | append_conftest "functions"
++                else
++                    echo "#undef NV_GET_USER_PAGES_HAS_ARGS_TSK_FLAGS_VMAS" | append_conftest "functions"
++                fi
++
++                if [ "$1" = "NV_GET_USER_PAGES_HAS_ARGS_FLAGS_VMAS" ]; then
++                    echo "#define NV_GET_USER_PAGES_HAS_ARGS_FLAGS_VMAS" | append_conftest "functions"
++                else
++                    echo "#undef NV_GET_USER_PAGES_HAS_ARGS_FLAGS_VMAS" | append_conftest "functions"
++                fi
++
++                if [ "$1" = "NV_GET_USER_PAGES_HAS_ARGS_FLAGS" ]; then
++                    echo "#define NV_GET_USER_PAGES_HAS_ARGS_FLAGS" | append_conftest "functions"
++                else
++                    echo "#undef NV_GET_USER_PAGES_HAS_ARGS_FLAGS" | append_conftest "functions"
++                fi
++
++            }
++
+             # Conftest #1: Check if get_user_pages accepts 6 arguments.
+             # Return if true.
+             # Fall through to conftest #2 on failure.
+-            #
++
+             echo "$CONFTEST_PREAMBLE
+             #include <linux/mm.h>
+             long get_user_pages(unsigned long start,
+@@ -2557,15 +2611,15 @@
+             $CC $CFLAGS -c conftest$$.c > /dev/null 2>&1
+             rm -f conftest$$.c
+             if [ -f conftest$$.o ]; then
+-                echo "#define NV_GET_USER_PAGES_HAS_WRITE_AND_FORCE_ARGS" | append_conftest "functions"
+-                echo "#undef NV_GET_USER_PAGES_HAS_TASK_STRUCT" | append_conftest "functions"
++                set_get_user_pages_defines "NV_GET_USER_PAGES_HAS_ARGS_WRITE_FORCE_VMAS"
+                 rm -f conftest$$.o
+                 return
+             fi
+ 
+             # Conftest #2: Check if get_user_pages has gup_flags instead of
+             # write and force parameters. And that gup doesn't accept a
+-            # task_struct and mm_struct as its first arguments.
++            # task_struct and mm_struct as its first arguments. get_user_pages
++            # has vm_area_struct as its last argument.
+             # Return if available.
+             # Fall through to conftest #3 on failure.
+ 
+@@ -2583,17 +2637,17 @@
+             rm -f conftest$$.c
+ 
+             if [ -f conftest$$.o ]; then
+-                echo "#undef NV_GET_USER_PAGES_HAS_WRITE_AND_FORCE_ARGS" | append_conftest "functions"
+-                echo "#undef NV_GET_USER_PAGES_HAS_TASK_STRUCT" | append_conftest "functions"
++                set_get_user_pages_defines "NV_GET_USER_PAGES_HAS_ARGS_FLAGS_VMAS"
+                 rm -f conftest$$.o
+                 return
+             fi
+ 
+             # Conftest #3: Check if get_user_pages has gup_flags instead of
+-            # write and force parameters AND that gup has task_struct and
+-            # mm_struct as its first arguments.
++            # write and force parameters. The gup has task_struct and
++            # mm_struct as its first arguments. get_user_pages
++            # has vm_area_struct as its last argument.
+             # Return if available.
+-            # Fall through to default case if absent.
++            # Fall through to conftest #4 on failure.
+ 
+             echo "$CONFTEST_PREAMBLE
+             #include <linux/mm.h>
+@@ -2611,14 +2665,35 @@
+             rm -f conftest$$.c
+ 
+             if [ -f conftest$$.o ]; then
+-                echo "#undef NV_GET_USER_PAGES_HAS_WRITE_AND_FORCE_ARGS" | append_conftest "functions"
+-                echo "#define NV_GET_USER_PAGES_HAS_TASK_STRUCT" | append_conftest "functions"
++                set_get_user_pages_defines "NV_GET_USER_PAGES_HAS_ARGS_TSK_FLAGS_VMAS"
+                 rm -f conftest$$.o
+                 return
+             fi
+ 
+-            echo "#define NV_GET_USER_PAGES_HAS_WRITE_AND_FORCE_ARGS" | append_conftest "functions"
+-            echo "#define NV_GET_USER_PAGES_HAS_TASK_STRUCT" | append_conftest "functions"
++            # Conftest #4: gup doesn't accept a task_struct and mm_struct as 
++            # its first arguments. check if get_user_pages() does not take
++            # vmas argument.
++            # Fall through to default case otherwise.
++
++            echo "$CONFTEST_PREAMBLE
++            #include <linux/mm.h>
++            long get_user_pages(unsigned long start,
++                                unsigned long nr_pages,
++                                unsigned int gup_flags,
++                                struct page **pages) {
++                return 0;
++            }" > conftest$$.c
++
++            $CC $CFLAGS -c conftest$$.c > /dev/null 2>&1
++            rm -f conftest$$.c
++
++            if [ -f conftest$$.o ]; then
++                set_get_user_pages_defines "NV_GET_USER_PAGES_HAS_ARGS_FLAGS"
++                rm -f conftest$$.o
++                return
++            fi
++
++            set_get_user_pages_defines "NV_GET_USER_PAGES_HAS_ARGS_TSK_WRITE_FORCE_VMAS"
+ 
+             return
+         ;;
+@@ -2645,10 +2720,58 @@
+             # commit 64019a2e467a ("mm/gup: remove task_struct pointer for
+             # all gup code") in v5.9-rc1 (2020-08-11).
+             #
++            # Removed vmas parameter from get_user_pages_remote() by commit
++            # a4bde14d549 ("mm/gup: remove vmas parameter from get_user_pages_remote()")
++            # in linux-next, expected in v6.5-rc1
++            #
++
++            #
++            # This function sets the NV_GET_USER_PAGES_REMOTE_* macros as per 
++            # the below passing conftest's
++            #
++            set_get_user_pages_remote_defines () {
++                if [ "$1" = "" ]; then
++                    echo "#undef NV_GET_USER_PAGES_REMOTE_PRESENT" | append_conftest "functions"
++                else
++                    echo "#define NV_GET_USER_PAGES_REMOTE_PRESENT" | append_conftest "functions"
++                fi
++
++                if [ "$1" = "NV_GET_USER_PAGES_REMOTE_HAS_ARGS_TSK_WRITE_FORCE_VMAS" ]; then
++                    echo "#define NV_GET_USER_PAGES_REMOTE_HAS_ARGS_TSK_WRITE_FORCE_VMAS" | append_conftest "functions"
++                else
++                    echo "#undef NV_GET_USER_PAGES_REMOTE_HAS_ARGS_TSK_WRITE_FORCE_VMAS" | append_conftest "functions"
++                fi
++
++                if [ "$1" = "NV_GET_USER_PAGES_REMOTE_HAS_ARGS_TSK_FLAGS_VMAS" ]; then
++                    echo "#define NV_GET_USER_PAGES_REMOTE_HAS_ARGS_TSK_FLAGS_VMAS" | append_conftest "functions"
++                else
++                    echo "#undef NV_GET_USER_PAGES_REMOTE_HAS_ARGS_TSK_FLAGS_VMAS" | append_conftest "functions"
++                fi
++
++                if [ "$1" = "NV_GET_USER_PAGES_REMOTE_HAS_ARGS_TSK_FLAGS_LOCKED_VMAS" ]; then
++                    echo "#define NV_GET_USER_PAGES_REMOTE_HAS_ARGS_TSK_FLAGS_LOCKED_VMAS" | append_conftest "functions"
++                else
++                    echo "#undef NV_GET_USER_PAGES_REMOTE_HAS_ARGS_TSK_FLAGS_LOCKED_VMAS" | append_conftest "functions"
++                fi
++
++                if [ "$1" = "NV_GET_USER_PAGES_REMOTE_HAS_ARGS_FLAGS_LOCKED_VMAS" ]; then
++                    echo "#define NV_GET_USER_PAGES_REMOTE_HAS_ARGS_FLAGS_LOCKED_VMAS" | append_conftest "functions"
++                else
++                    echo "#undef NV_GET_USER_PAGES_REMOTE_HAS_ARGS_FLAGS_LOCKED_VMAS" | append_conftest "functions"
++                fi
++
++                if [ "$1" = "NV_GET_USER_PAGES_REMOTE_HAS_ARGS_FLAGS_LOCKED" ]; then
++                    echo "#define NV_GET_USER_PAGES_REMOTE_HAS_ARGS_FLAGS_LOCKED" | append_conftest "functions"
++                else
++                    echo "#undef NV_GET_USER_PAGES_REMOTE_HAS_ARGS_FLAGS_LOCKED" | append_conftest "functions"
++                fi
++
++            }
++
+             # conftest #1: check if get_user_pages_remote() is available
+             # return if not available.
+             # Fall through to conftest #2 if it is present
+-            #
++
+             echo "$CONFTEST_PREAMBLE
+             #include <linux/mm.h>
+             void conftest_get_user_pages_remote(void) {
+@@ -2659,20 +2782,16 @@
+             rm -f conftest$$.c
+ 
+             if [ -f conftest$$.o ]; then
+-                echo "#undef NV_GET_USER_PAGES_REMOTE_PRESENT" | append_conftest "functions"
+-                echo "#undef NV_GET_USER_PAGES_REMOTE_HAS_TSK_ARG" | append_conftest "functions"
+-                echo "#undef NV_GET_USER_PAGES_REMOTE_HAS_WRITE_AND_FORCE_ARGS" | append_conftest "functions"
+-                echo "#undef NV_GET_USER_PAGES_REMOTE_HAS_LOCKED_ARG" | append_conftest "functions"
++                set_get_user_pages_remote_defines ""
+                 rm -f conftest$$.o
+                 return
+             fi
+ 
+             #
+-            # conftest #2: check if get_user_pages_remote() has write and
+-            # force arguments. Return if these arguments are present
++            # conftest #2: check if get_user_pages_remote() has write, force
++            # and vmas arguments. Return if these arguments are present
+             # Fall through to conftest #3 if these args are absent.
+             #
+-            echo "#define NV_GET_USER_PAGES_REMOTE_PRESENT" | append_conftest "functions"
+             echo "$CONFTEST_PREAMBLE
+             #include <linux/mm.h>
+             long get_user_pages_remote(struct task_struct *tsk,
+@@ -2690,18 +2809,41 @@
+             rm -f conftest$$.c
+ 
+             if [ -f conftest$$.o ]; then
+-                echo "#define NV_GET_USER_PAGES_REMOTE_HAS_TSK_ARG" | append_conftest "functions"
+-                echo "#define NV_GET_USER_PAGES_REMOTE_HAS_WRITE_AND_FORCE_ARGS" | append_conftest "functions"
+-                echo "#undef NV_GET_USER_PAGES_REMOTE_HAS_LOCKED_ARG" | append_conftest "functions"
++                set_get_user_pages_remote_defines "NV_GET_USER_PAGES_REMOTE_HAS_ARGS_TSK_WRITE_FORCE_VMAS"
+                 rm -f conftest$$.o
+                 return
+             fi
+ 
+-            echo "#undef NV_GET_USER_PAGES_REMOTE_HAS_WRITE_AND_FORCE_ARGS" | append_conftest "functions"
++            #
++            # conftest #3: check if get_user_pages_remote() has gpu_flags and
++            # vmas arguments. Return if these arguments are present
++            # Fall through to conftest #4 if these args are absent.
++            #
++            echo "$CONFTEST_PREAMBLE
++            #include <linux/mm.h>
++            long get_user_pages_remote(struct task_struct *tsk,
++                                       struct mm_struct *mm,
++                                       unsigned long start,
++                                       unsigned long nr_pages,
++                                       unsigned int gpu_flags,
++                                       struct page **pages,
++                                       struct vm_area_struct **vmas) {
++                return 0;
++            }" > conftest$$.c
++
++            $CC $CFLAGS -c conftest$$.c > /dev/null 2>&1
++            rm -f conftest$$.c
++
++            if [ -f conftest$$.o ]; then
++                set_get_user_pages_remote_defines "NV_GET_USER_PAGES_REMOTE_HAS_ARGS_TSK_FLAGS_VMAS"
++                rm -f conftest$$.o
++                return
++            fi
+ 
+             #
+-            # conftest #3: check if get_user_pages_remote() has locked argument
+-            # Return if these arguments are present. Fall through to conftest #4
++            # conftest #4: check if get_user_pages_remote() has locked and 
++            # vmas argument
++            # Return if these arguments are present. Fall through to conftest #5
+             # if these args are absent.
+             #
+             echo "$CONFTEST_PREAMBLE
+@@ -2721,14 +2863,13 @@
+             rm -f conftest$$.c
+ 
+             if [ -f conftest$$.o ]; then
+-                echo "#define NV_GET_USER_PAGES_REMOTE_HAS_TSK_ARG" | append_conftest "functions"
+-                echo "#define NV_GET_USER_PAGES_REMOTE_HAS_LOCKED_ARG" | append_conftest "functions"
++                set_get_user_pages_remote_defines "NV_GET_USER_PAGES_REMOTE_HAS_ARGS_TSK_FLAGS_LOCKED_VMAS"
+                 rm -f conftest$$.o
+                 return
+             fi
+ 
+             #
+-            # conftest #4: check if get_user_pages_remote() does not take
++            # conftest #5: check if get_user_pages_remote() does not take
+             # tsk argument.
+             #
+             echo "$CONFTEST_PREAMBLE
+@@ -2747,14 +2888,33 @@
+             rm -f conftest$$.c
+ 
+             if [ -f conftest$$.o ]; then
+-                echo "#undef NV_GET_USER_PAGES_REMOTE_HAS_TSK_ARG" | append_conftest "functions"
+-                echo "#define NV_GET_USER_PAGES_REMOTE_HAS_LOCKED_ARG" | append_conftest "functions"
++                set_get_user_pages_remote_defines "NV_GET_USER_PAGES_REMOTE_HAS_ARGS_FLAGS_LOCKED_VMAS"
+                 rm -f conftest$$.o
+-            else
++            fi
+ 
+-                echo "#define NV_GET_USER_PAGES_REMOTE_HAS_TSK_ARG" | append_conftest "functions"
+-                echo "#undef NV_GET_USER_PAGES_REMOTE_HAS_LOCKED_ARG" | append_conftest "functions"
++            #
++            # conftest #6: check if get_user_pages_remote() does not take
++            # vmas argument.
++            #
++            echo "$CONFTEST_PREAMBLE
++            #include <linux/mm.h>
++            long get_user_pages_remote(struct mm_struct *mm,
++                                       unsigned long start,
++                                       unsigned long nr_pages,
++                                       unsigned int gup_flags,
++                                       struct page **pages,
++                                       int *locked) {
++                return 0;
++            }" > conftest$$.c
++
++            $CC $CFLAGS -c conftest$$.c > /dev/null 2>&1
++            rm -f conftest$$.c
++
++            if [ -f conftest$$.o ]; then
++                set_get_user_pages_remote_defines "NV_GET_USER_PAGES_REMOTE_HAS_ARGS_FLAGS_LOCKED"
++                rm -f conftest$$.o
+             fi
++
+         ;;
+ 
+         usleep_range)
+diff -ruN /home/gabi/NVIDIA-CVE/470CVE/NVIDIA-Linux-x86_64-470.199.02-no-compat32/kernel/Kbuild /home/gabi/NVIDIA-CVE/470CVE/NVIDIA-Linux-x86_64-470.223.02-no-compat32/kernel/Kbuild
+--- /home/gabi/NVIDIA-CVE/470CVE/NVIDIA-Linux-x86_64-470.199.02-no-compat32/kernel/Kbuild	2023-05-11 14:07:27.000000000 +0200
++++ /home/gabi/NVIDIA-CVE/470CVE/NVIDIA-Linux-x86_64-470.223.02-no-compat32/kernel/Kbuild	2023-10-07 17:54:10.000000000 +0200
+@@ -69,7 +69,7 @@
+ EXTRA_CFLAGS += -I$(src)/common/inc
+ EXTRA_CFLAGS += -I$(src)
+ EXTRA_CFLAGS += -Wall -MD $(DEFINES) $(INCLUDES) -Wno-cast-qual -Wno-error -Wno-format-extra-args
+-EXTRA_CFLAGS += -D__KERNEL__ -DMODULE -DNVRM -DNV_VERSION_STRING=\"470.199.02\" -Wno-unused-function -Wuninitialized -fno-strict-aliasing -mno-red-zone -mcmodel=kernel -DNV_UVM_ENABLE
++EXTRA_CFLAGS += -D__KERNEL__ -DMODULE -DNVRM -DNV_VERSION_STRING=\"470.223.02\" -Wno-unused-function -Wuninitialized -fno-strict-aliasing -mno-red-zone -mcmodel=kernel -DNV_UVM_ENABLE
+ EXTRA_CFLAGS += $(call cc-option,-Werror=undef,)
+ EXTRA_CFLAGS += -DNV_SPECTRE_V2=$(NV_SPECTRE_V2)
+ EXTRA_CFLAGS += -DNV_KERNEL_INTERFACE_LAYER
+@@ -229,6 +229,7 @@
+  asm/opal-api.h \
+  sound/hdaudio.h \
+  asm/pgtable_types.h \
++ asm/page.h \
+  linux/stringhash.h \
+  linux/dma-map-ops.h \
+  rdma/peer_mem.h \
+diff -ruN /home/gabi/NVIDIA-CVE/470CVE/NVIDIA-Linux-x86_64-470.199.02-no-compat32/kernel/nvidia/nv.c /home/gabi/NVIDIA-CVE/470CVE/NVIDIA-Linux-x86_64-470.223.02-no-compat32/kernel/nvidia/nv.c
+--- /home/gabi/NVIDIA-CVE/470CVE/NVIDIA-Linux-x86_64-470.199.02-no-compat32/kernel/nvidia/nv.c	2023-05-11 14:07:46.000000000 +0200
++++ /home/gabi/NVIDIA-CVE/470CVE/NVIDIA-Linux-x86_64-470.223.02-no-compat32/kernel/nvidia/nv.c	2023-10-07 17:54:10.000000000 +0200
+@@ -4570,19 +4570,19 @@
+      * as the starting address for all DMA mappings.
+      */
+     saved_dma_mask = pci_dev->dma_mask;
+-    if (pci_set_dma_mask(pci_dev, DMA_BIT_MASK(64)) != 0)
++    if (dma_set_mask(&pci_dev->dev, DMA_BIT_MASK(64)) != 0)
+     {
+         goto done;
+     }
+ 
+-    dma_addr = pci_map_single(pci_dev, NULL, 1, DMA_BIDIRECTIONAL);
+-    if (pci_dma_mapping_error(pci_dev, dma_addr))
++    dma_addr = dma_map_single(&pci_dev->dev, NULL, 1, DMA_BIDIRECTIONAL);
++    if (dma_mapping_error(&pci_dev->dev, dma_addr))
+     {
+-        pci_set_dma_mask(pci_dev, saved_dma_mask);
++        dma_set_mask(&pci_dev->dev, saved_dma_mask);
+         goto done;
+     }
+ 
+-    pci_unmap_single(pci_dev, dma_addr, 1, DMA_BIDIRECTIONAL);
++    dma_unmap_single(&pci_dev->dev, dma_addr, 1, DMA_BIDIRECTIONAL);
+ 
+     /*
+      * From IBM: "For IODA2, native DMA bypass or KVM TCE-based implementation
+@@ -4614,7 +4614,7 @@
+          */
+         nv_printf(NV_DBG_WARNINGS,
+             "NVRM: DMA window limited by platform\n");
+-        pci_set_dma_mask(pci_dev, saved_dma_mask);
++        dma_set_mask(&pci_dev->dev, saved_dma_mask);
+         goto done;
+     }
+     else if ((dma_addr & saved_dma_mask) != 0)
+@@ -4633,7 +4633,7 @@
+              */
+             nv_printf(NV_DBG_WARNINGS,
+                 "NVRM: DMA window limited by memory size\n");
+-            pci_set_dma_mask(pci_dev, saved_dma_mask);
++            dma_set_mask(&pci_dev->dev, saved_dma_mask);
+             goto done;
+         }
+     }
+Binary files /home/gabi/NVIDIA-CVE/470CVE/NVIDIA-Linux-x86_64-470.199.02-no-compat32/kernel/nvidia/nv-kernel.o_binary and /home/gabi/NVIDIA-CVE/470CVE/NVIDIA-Linux-x86_64-470.223.02-no-compat32/kernel/nvidia/nv-kernel.o_binary differ
+diff -ruN /home/gabi/NVIDIA-CVE/470CVE/NVIDIA-Linux-x86_64-470.199.02-no-compat32/kernel/nvidia/nvlink_export.h /home/gabi/NVIDIA-CVE/470CVE/NVIDIA-Linux-x86_64-470.223.02-no-compat32/kernel/nvidia/nvlink_export.h
+--- /home/gabi/NVIDIA-CVE/470CVE/NVIDIA-Linux-x86_64-470.199.02-no-compat32/kernel/nvidia/nvlink_export.h	2023-05-11 14:07:29.000000000 +0200
++++ /home/gabi/NVIDIA-CVE/470CVE/NVIDIA-Linux-x86_64-470.223.02-no-compat32/kernel/nvidia/nvlink_export.h	2023-10-07 17:54:11.000000000 +0200
+@@ -46,6 +46,11 @@
+ */
+ NvlStatus nvlink_lib_ioctl_ctrl(nvlink_ioctrl_params *ctrl_params);
+ 
++/*
++* Gets number of devices with type deviceType
++*/
++NvlStatus nvlink_lib_return_device_count_by_type(NvU32 deviceType, NvU32 *numDevices);
++
+ #ifdef __cplusplus
+ }
+ #endif
+diff -ruN /home/gabi/NVIDIA-CVE/470CVE/NVIDIA-Linux-x86_64-470.199.02-no-compat32/kernel/nvidia/os-mlock.c /home/gabi/NVIDIA-CVE/470CVE/NVIDIA-Linux-x86_64-470.223.02-no-compat32/kernel/nvidia/os-mlock.c
+--- /home/gabi/NVIDIA-CVE/470CVE/NVIDIA-Linux-x86_64-470.199.02-no-compat32/kernel/nvidia/os-mlock.c	2023-05-11 14:07:47.000000000 +0200
++++ /home/gabi/NVIDIA-CVE/470CVE/NVIDIA-Linux-x86_64-470.223.02-no-compat32/kernel/nvidia/os-mlock.c	2023-10-07 17:54:10.000000000 +0200
+@@ -1,6 +1,6 @@
+ /* _NVRM_COPYRIGHT_BEGIN_
+  *
+- * Copyright 1999-2021 by NVIDIA Corporation.  All rights reserved.  All
++ * Copyright 1999-2023 by NVIDIA Corporation.  All rights reserved.  All
+  * information contained herein is proprietary and confidential to NVIDIA
+  * Corporation.  Any use, reproduction, or disclosure without the written
+  * permission of NVIDIA Corporation is prohibited.
+@@ -209,7 +209,7 @@
+     struct mm_struct *mm = current->mm;
+     struct page **user_pages;
+     NvU64 i, pinned;
+-    NvBool write = DRF_VAL(_LOCK_USER_PAGES, _FLAGS, _WRITE, flags), force = 0;
++    unsigned int gup_flags = DRF_VAL(_LOCK_USER_PAGES, _FLAGS, _WRITE, flags) ? FOLL_WRITE : 0;
+     int ret;
+ 
+     if (!NV_MAY_SLEEP())
+@@ -230,7 +230,7 @@
+ 
+     nv_mmap_read_lock(mm);
+     ret = NV_GET_USER_PAGES((unsigned long)address,
+-                            page_count, write, force, user_pages, NULL);
++                            page_count, gup_flags, user_pages, NULL);
+     nv_mmap_read_unlock(mm);
+     pinned = ret;
+ 
+diff -ruN /home/gabi/NVIDIA-CVE/470CVE/NVIDIA-Linux-x86_64-470.199.02-no-compat32/kernel/nvidia-drm/nvidia-drm-drv.c /home/gabi/NVIDIA-CVE/470CVE/NVIDIA-Linux-x86_64-470.223.02-no-compat32/kernel/nvidia-drm/nvidia-drm-drv.c
+--- /home/gabi/NVIDIA-CVE/470CVE/NVIDIA-Linux-x86_64-470.199.02-no-compat32/kernel/nvidia-drm/nvidia-drm-drv.c	2023-05-11 13:45:05.000000000 +0200
++++ /home/gabi/NVIDIA-CVE/470CVE/NVIDIA-Linux-x86_64-470.223.02-no-compat32/kernel/nvidia-drm/nvidia-drm-drv.c	2023-10-07 17:33:22.000000000 +0200
+@@ -807,8 +807,23 @@
+     .ioctls                 = nv_drm_ioctls,
+     .num_ioctls             = ARRAY_SIZE(nv_drm_ioctls),
+ 
++/*
++ * linux-next commit 71a7974ac701 ("drm/prime: Unexport helpers for fd/handle
++ * conversion") unexports drm_gem_prime_handle_to_fd() and
++ * drm_gem_prime_fd_to_handle().
++ *
++ * Prior linux-next commit 6b85aa68d9d5 ("drm: Enable PRIME import/export for
++ * all drivers") made these helpers the default when .prime_handle_to_fd /
++ * .prime_fd_to_handle are unspecified, so it's fine to just skip specifying
++ * them if the helpers aren't present.
++ */
++#if NV_IS_EXPORT_SYMBOL_PRESENT_drm_gem_prime_handle_to_fd
+     .prime_handle_to_fd     = drm_gem_prime_handle_to_fd,
++#endif
++#if NV_IS_EXPORT_SYMBOL_PRESENT_drm_gem_prime_fd_to_handle
+     .prime_fd_to_handle     = drm_gem_prime_fd_to_handle,
++#endif
++
+     .gem_prime_import       = nv_drm_gem_prime_import,
+     .gem_prime_import_sg_table = nv_drm_gem_prime_import_sg_table,
+ 
+diff -ruN /home/gabi/NVIDIA-CVE/470CVE/NVIDIA-Linux-x86_64-470.199.02-no-compat32/kernel/nvidia-drm/nvidia-drm.Kbuild /home/gabi/NVIDIA-CVE/470CVE/NVIDIA-Linux-x86_64-470.223.02-no-compat32/kernel/nvidia-drm/nvidia-drm.Kbuild
+--- /home/gabi/NVIDIA-CVE/470CVE/NVIDIA-Linux-x86_64-470.199.02-no-compat32/kernel/nvidia-drm/nvidia-drm.Kbuild	2023-05-11 13:43:02.000000000 +0200
++++ /home/gabi/NVIDIA-CVE/470CVE/NVIDIA-Linux-x86_64-470.223.02-no-compat32/kernel/nvidia-drm/nvidia-drm.Kbuild	2023-10-07 17:29:37.000000000 +0200
+@@ -54,6 +54,8 @@
+ NV_CONFTEST_GENERIC_COMPILE_TESTS += is_export_symbol_gpl_refcount_inc
+ NV_CONFTEST_GENERIC_COMPILE_TESTS += is_export_symbol_gpl_refcount_dec_and_test
+ NV_CONFTEST_GENERIC_COMPILE_TESTS += drm_alpha_blending_available
++NV_CONFTEST_GENERIC_COMPILE_TESTS += is_export_symbol_present_drm_gem_prime_fd_to_handle
++NV_CONFTEST_GENERIC_COMPILE_TESTS += is_export_symbol_present_drm_gem_prime_handle_to_fd
+ 
+ NV_CONFTEST_FUNCTION_COMPILE_TESTS += drm_dev_unref
+ NV_CONFTEST_FUNCTION_COMPILE_TESTS += drm_reinit_primary_mode_group
+diff -ruN /home/gabi/NVIDIA-CVE/470CVE/NVIDIA-Linux-x86_64-470.199.02-no-compat32/kernel/nvidia-drm/nvidia-drm-linux.c /home/gabi/NVIDIA-CVE/470CVE/NVIDIA-Linux-x86_64-470.223.02-no-compat32/kernel/nvidia-drm/nvidia-drm-linux.c
+--- /home/gabi/NVIDIA-CVE/470CVE/NVIDIA-Linux-x86_64-470.199.02-no-compat32/kernel/nvidia-drm/nvidia-drm-linux.c	2023-05-11 13:45:00.000000000 +0200
++++ /home/gabi/NVIDIA-CVE/470CVE/NVIDIA-Linux-x86_64-470.223.02-no-compat32/kernel/nvidia-drm/nvidia-drm-linux.c	2023-10-07 17:33:17.000000000 +0200
+@@ -103,8 +103,6 @@
+ {
+     struct mm_struct *mm = current->mm;
+     struct page **user_pages;
+-    const int write = 1;
+-    const int force = 0;
+     int pages_pinned;
+ 
+     user_pages = nv_drm_calloc(pages_count, sizeof(*user_pages));
+@@ -115,7 +113,7 @@
+ 
+     nv_mmap_read_lock(mm);
+ 
+-    pages_pinned = NV_GET_USER_PAGES(address, pages_count, write, force,
++    pages_pinned = NV_GET_USER_PAGES(address, pages_count, FOLL_WRITE,
+                                      user_pages, NULL);
+     nv_mmap_read_unlock(mm);
+ 
+Binary files /home/gabi/NVIDIA-CVE/470CVE/NVIDIA-Linux-x86_64-470.199.02-no-compat32/kernel/nvidia-modeset/nv-modeset-kernel.o_binary and /home/gabi/NVIDIA-CVE/470CVE/NVIDIA-Linux-x86_64-470.223.02-no-compat32/kernel/nvidia-modeset/nv-modeset-kernel.o_binary differ
+diff -ruN /home/gabi/NVIDIA-CVE/470CVE/NVIDIA-Linux-x86_64-470.199.02-no-compat32/kernel/nvidia-uvm/uvm_ats_ibm.c /home/gabi/NVIDIA-CVE/470CVE/NVIDIA-Linux-x86_64-470.223.02-no-compat32/kernel/nvidia-uvm/uvm_ats_ibm.c
+--- /home/gabi/NVIDIA-CVE/470CVE/NVIDIA-Linux-x86_64-470.199.02-no-compat32/kernel/nvidia-uvm/uvm_ats_ibm.c	2023-05-11 14:07:42.000000000 +0200
++++ /home/gabi/NVIDIA-CVE/470CVE/NVIDIA-Linux-x86_64-470.223.02-no-compat32/kernel/nvidia-uvm/uvm_ats_ibm.c	2023-10-07 17:54:12.000000000 +0200
+@@ -1,5 +1,5 @@
+ /*******************************************************************************
+-    Copyright (c) 2018-2019 NVIDIA Corporation
++    Copyright (c) 2018-2023 NVIDIA Corporation
+ 
+     Permission is hereby granted, free of charge, to any person obtaining a copy
+     of this software and associated documentation files (the "Software"), to
+@@ -476,8 +476,7 @@
+ {
+     uvm_va_space_t *va_space = gpu_va_space->va_space;
+     struct mm_struct *mm = va_space->va_space_mm.mm;
+-    int write = (access_type >= UVM_FAULT_ACCESS_TYPE_WRITE);
+-    int force = 0;
++    unsigned int gup_flags = (access_type >= UVM_FAULT_ACCESS_TYPE_WRITE) ? FOLL_WRITE : 0;
+     struct page *page;
+     char *mapping;
+     int ret;
+@@ -488,7 +487,7 @@
+     uvm_assert_mmap_lock_locked(mm);
+ 
+     // TODO: Bug 2103669: Service more than a single fault at a time
+-    ret = NV_GET_USER_PAGES_REMOTE(NULL, mm, (unsigned long)fault_addr, 1, write, force, &page, NULL);
++    ret = NV_GET_USER_PAGES_REMOTE(mm, (unsigned long)fault_addr, 1, gup_flags, &page, NULL, NULL);
+     if (ret < 0)
+         return errno_to_nv_status(ret);
+ 
+diff -ruN /home/gabi/NVIDIA-CVE/470CVE/NVIDIA-Linux-x86_64-470.199.02-no-compat32/kernel/nvidia-uvm/uvm.c /home/gabi/NVIDIA-CVE/470CVE/NVIDIA-Linux-x86_64-470.223.02-no-compat32/kernel/nvidia-uvm/uvm.c
+--- /home/gabi/NVIDIA-CVE/470CVE/NVIDIA-Linux-x86_64-470.199.02-no-compat32/kernel/nvidia-uvm/uvm.c	2023-05-11 14:07:32.000000000 +0200
++++ /home/gabi/NVIDIA-CVE/470CVE/NVIDIA-Linux-x86_64-470.223.02-no-compat32/kernel/nvidia-uvm/uvm.c	2023-10-07 17:54:11.000000000 +0200
+@@ -1,5 +1,5 @@
+ /*******************************************************************************
+-    Copyright (c) 2015-2020 NVIDIA Corporation
++    Copyright (c) 2015-2023 NVIDIA Corporation
+ 
+     Permission is hereby granted, free of charge, to any person obtaining a copy
+     of this software and associated documentation files (the "Software"), to
+@@ -984,8 +984,6 @@
+ NV_STATUS uvm_test_register_unload_state_buffer(UVM_TEST_REGISTER_UNLOAD_STATE_BUFFER_PARAMS *params, struct file *filp)
+ {
+     long ret;
+-    int write = 1;
+-    int force = 0;
+     struct page *page;
+     NV_STATUS status = NV_OK;
+ 
+@@ -996,7 +994,7 @@
+     // are not used because unload_state_buf may be a managed memory pointer and 
+     // therefore a locking assertion from the CPU fault handler could be fired.
+     nv_mmap_read_lock(current->mm);
+-    ret = NV_GET_USER_PAGES(params->unload_state_buf, 1, write, force, &page, NULL);
++    ret = NV_GET_USER_PAGES(params->unload_state_buf, 1, FOLL_WRITE, &page, NULL);
+     nv_mmap_read_unlock(current->mm);
+ 
+     if (ret < 0)
+diff -ruN /home/gabi/NVIDIA-CVE/470CVE/NVIDIA-Linux-x86_64-470.199.02-no-compat32/kernel/nvidia-uvm/uvm_ce_test.c /home/gabi/NVIDIA-CVE/470CVE/NVIDIA-Linux-x86_64-470.223.02-no-compat32/kernel/nvidia-uvm/uvm_ce_test.c
+--- /home/gabi/NVIDIA-CVE/470CVE/NVIDIA-Linux-x86_64-470.199.02-no-compat32/kernel/nvidia-uvm/uvm_ce_test.c	2023-05-11 14:07:44.000000000 +0200
++++ /home/gabi/NVIDIA-CVE/470CVE/NVIDIA-Linux-x86_64-470.223.02-no-compat32/kernel/nvidia-uvm/uvm_ce_test.c	2023-10-07 17:54:12.000000000 +0200
+@@ -178,7 +178,7 @@
+ 
+     for (i = 0; i < REDUCTIONS; ++i) {
+         uvm_push_set_flag(&push, UVM_PUSH_FLAG_CE_NEXT_MEMBAR_NONE);
+-        gpu->parent->ce_hal->semaphore_reduction_inc(&push, host_mem_gpu_va, REDUCTIONS + 1);
++        gpu->parent->ce_hal->semaphore_reduction_inc(&push, host_mem_gpu_va, REDUCTIONS);
+     }
+ 
+     // Without a sys membar the channel tracking semaphore can and does complete
+@@ -531,7 +531,7 @@
+ 
+     for (i = 0; i < REDUCTIONS; i++) {
+         uvm_push_set_flag(&push, UVM_PUSH_FLAG_CE_NEXT_MEMBAR_NONE);
+-        gpu->parent->ce_hal->semaphore_reduction_inc(&push, gpu_va, i+1);
++        gpu->parent->ce_hal->semaphore_reduction_inc(&push, gpu_va, REDUCTIONS);
+     }
+ 
+     status = uvm_push_end_and_wait(&push);
+diff -ruN /home/gabi/NVIDIA-CVE/470CVE/NVIDIA-Linux-x86_64-470.199.02-no-compat32/kernel/nvidia-uvm/uvm_populate_pageable.c /home/gabi/NVIDIA-CVE/470CVE/NVIDIA-Linux-x86_64-470.223.02-no-compat32/kernel/nvidia-uvm/uvm_populate_pageable.c
+--- /home/gabi/NVIDIA-CVE/470CVE/NVIDIA-Linux-x86_64-470.199.02-no-compat32/kernel/nvidia-uvm/uvm_populate_pageable.c	2023-05-11 14:07:41.000000000 +0200
++++ /home/gabi/NVIDIA-CVE/470CVE/NVIDIA-Linux-x86_64-470.223.02-no-compat32/kernel/nvidia-uvm/uvm_populate_pageable.c	2023-10-07 17:54:12.000000000 +0200
+@@ -1,5 +1,5 @@
+ /*******************************************************************************
+-    Copyright (c) 2018-2019 NVIDIA Corporation
++    Copyright (c) 2018-2023 NVIDIA Corporation
+ 
+     Permission is hereby granted, free of charge, to any person obtaining a copy
+     of this software and associated documentation files (the "Software"), to
+@@ -38,7 +38,7 @@
+     unsigned long vma_size;
+     unsigned long vma_num_pages;
+     unsigned long outer = start + length;
+-    const bool is_writable = (vma->vm_flags) & VM_WRITE;
++    unsigned int gup_flags = ((vma->vm_flags) & VM_WRITE) ? FOLL_WRITE : 0;
+     struct mm_struct *mm = vma->vm_mm;
+     unsigned long vm_flags = vma->vm_flags;
+     bool uvm_managed_vma;
+@@ -72,7 +72,7 @@
+     if (uvm_managed_vma)
+         uvm_record_unlock_mmap_lock_read(mm);
+ 
+-    ret = NV_GET_USER_PAGES(start, vma_num_pages, is_writable, 0, NULL, NULL);
++    ret = NV_GET_USER_PAGES(start, vma_num_pages, gup_flags, NULL, NULL);
+ 
+     if (uvm_managed_vma)
+         uvm_record_lock_mmap_lock_read(mm);
+diff -ruN /home/gabi/NVIDIA-CVE/470CVE/NVIDIA-Linux-x86_64-470.199.02-no-compat32/kernel/nvidia-uvm/uvm_tools.c /home/gabi/NVIDIA-CVE/470CVE/NVIDIA-Linux-x86_64-470.223.02-no-compat32/kernel/nvidia-uvm/uvm_tools.c
+--- /home/gabi/NVIDIA-CVE/470CVE/NVIDIA-Linux-x86_64-470.199.02-no-compat32/kernel/nvidia-uvm/uvm_tools.c	2023-05-11 14:07:32.000000000 +0200
++++ /home/gabi/NVIDIA-CVE/470CVE/NVIDIA-Linux-x86_64-470.223.02-no-compat32/kernel/nvidia-uvm/uvm_tools.c	2023-10-07 17:54:11.000000000 +0200
+@@ -1,5 +1,5 @@
+ /*******************************************************************************
+-    Copyright (c) 2016-2019 NVIDIA Corporation
++    Copyright (c) 2016-2023 NVIDIA Corporation
+ 
+     Permission is hereby granted, free of charge, to any person obtaining a copy
+     of this software and associated documentation files (the "Software"), to
+@@ -262,7 +262,7 @@
+     }
+ 
+     nv_mmap_read_lock(current->mm);
+-    ret = NV_GET_USER_PAGES(user_va, num_pages, 1, 0, *pages, vmas);
++    ret = NV_GET_USER_PAGES(user_va, num_pages, FOLL_WRITE, *pages, vmas);
+     nv_mmap_read_unlock(current->mm);
+     if (ret != num_pages) {
+         status = NV_ERR_INVALID_ARGUMENT;
+diff -ruN /home/gabi/NVIDIA-CVE/470CVE/NVIDIA-Linux-x86_64-470.199.02-no-compat32/kernel/nvidia-uvm/uvm_va_space_mm.c /home/gabi/NVIDIA-CVE/470CVE/NVIDIA-Linux-x86_64-470.223.02-no-compat32/kernel/nvidia-uvm/uvm_va_space_mm.c
+--- /home/gabi/NVIDIA-CVE/470CVE/NVIDIA-Linux-x86_64-470.199.02-no-compat32/kernel/nvidia-uvm/uvm_va_space_mm.c	2023-05-11 14:07:33.000000000 +0200
++++ /home/gabi/NVIDIA-CVE/470CVE/NVIDIA-Linux-x86_64-470.223.02-no-compat32/kernel/nvidia-uvm/uvm_va_space_mm.c	2023-10-07 17:54:11.000000000 +0200
+@@ -1,5 +1,5 @@
+ /*******************************************************************************
+-    Copyright (c) 2018-2019 NVIDIA Corporation
++    Copyright (c) 2018-2023 NVIDIA Corporation
+ 
+     Permission is hereby granted, free of charge, to any person obtaining a copy
+     of this software and associated documentation files (the "Software"), to
+@@ -540,14 +540,13 @@
+ static NV_STATUS mm_read64(struct mm_struct *mm, NvU64 addr, NvU64 *val)
+ {
+     long ret;
+-    int write = 0, force = 0;
+     struct page *page;
+     NvU64 *mapping;
+ 
+     UVM_ASSERT(IS_ALIGNED(addr, sizeof(val)));
+ 
+     uvm_down_read_mmap_lock(mm);
+-    ret = NV_GET_USER_PAGES_REMOTE(NULL, mm, (unsigned long)addr, 1, write, force, &page, NULL);
++    ret = NV_GET_USER_PAGES_REMOTE(mm, (unsigned long)addr, 1, 0, &page, NULL, NULL);
+     uvm_up_read_mmap_lock(mm);
+ 
+     if (ret < 0)
+
+
+╔══════════════════════════════════════════╗
+║ cve-2024-0074-42265-r470.diff
+╚══════════════════════════════════════════╝
+diff -ruN /home/gabi/NVIDIA-CVE/470CVE/NVIDIA-Linux-x86_64-470.223.02-no-compat32/kernel/common/inc/nv-linux.h /home/gabi/NVIDIA-CVE/470CVE/NVIDIA-Linux-x86_64-470.239.06-no-compat32/kernel/common/inc/nv-linux.h
+--- /home/gabi/NVIDIA-CVE/470CVE/NVIDIA-Linux-x86_64-470.223.02-no-compat32/kernel/common/inc/nv-linux.h	2023-10-07 17:54:10.000000000 +0200
++++ /home/gabi/NVIDIA-CVE/470CVE/NVIDIA-Linux-x86_64-470.239.06-no-compat32/kernel/common/inc/nv-linux.h	2024-02-03 07:26:21.000000000 +0100
+@@ -1988,4 +1988,6 @@
+ 
+ }
+ 
++#define NV_CHECK_EXPORT_SYMBOL(symbol)  (NV_IS_EXPORT_SYMBOL_PRESENT_##symbol && \
++                                         !NV_IS_EXPORT_SYMBOL_GPL_##symbol)
+ #endif  /* _NV_LINUX_H_ */
+diff -ruN /home/gabi/NVIDIA-CVE/470CVE/NVIDIA-Linux-x86_64-470.223.02-no-compat32/kernel/common/inc/os-interface.h /home/gabi/NVIDIA-CVE/470CVE/NVIDIA-Linux-x86_64-470.239.06-no-compat32/kernel/common/inc/os-interface.h
+--- /home/gabi/NVIDIA-CVE/470CVE/NVIDIA-Linux-x86_64-470.223.02-no-compat32/kernel/common/inc/os-interface.h	2023-10-07 17:54:10.000000000 +0200
++++ /home/gabi/NVIDIA-CVE/470CVE/NVIDIA-Linux-x86_64-470.239.06-no-compat32/kernel/common/inc/os-interface.h	2024-02-03 07:26:21.000000000 +0100
+@@ -1,6 +1,6 @@
+ /* _NVRM_COPYRIGHT_BEGIN_
+  *
+- * Copyright 1999-2021 by NVIDIA Corporation.  All rights reserved.  All
++ * Copyright 1999-2024 by NVIDIA Corporation.  All rights reserved.  All
+  * information contained herein is proprietary and confidential to NVIDIA
+  * Corporation.  Any use, reproduction, or disclosure without the written
+  * permission of NVIDIA Corporation is prohibited.
+@@ -144,7 +144,7 @@
+ void        NV_API_CALL  os_get_screen_info          (NvU64 *, NvU16 *, NvU16 *, NvU16 *, NvU16 *, NvU64, NvU64);
+ void        NV_API_CALL  os_bug_check                (NvU32, const char *);
+ NV_STATUS   NV_API_CALL  os_lock_user_pages          (void *, NvU64, void **, NvU32);
+-NV_STATUS   NV_API_CALL  os_lookup_user_io_memory    (void *, NvU64, NvU64 **, void**);
++NV_STATUS   NV_API_CALL  os_lookup_user_io_memory    (void *, NvU64, NvU64 **);
+ NV_STATUS   NV_API_CALL  os_unlock_user_pages        (NvU64, void *);
+ NV_STATUS   NV_API_CALL  os_match_mmap_offset        (void *, NvU64, NvU64 *);
+ NV_STATUS   NV_API_CALL  os_get_euid                 (NvU32 *);
+diff -ruN /home/gabi/NVIDIA-CVE/470CVE/NVIDIA-Linux-x86_64-470.223.02-no-compat32/kernel/conftest.sh /home/gabi/NVIDIA-CVE/470CVE/NVIDIA-Linux-x86_64-470.239.06-no-compat32/kernel/conftest.sh
+--- /home/gabi/NVIDIA-CVE/470CVE/NVIDIA-Linux-x86_64-470.223.02-no-compat32/kernel/conftest.sh	2023-10-07 17:24:48.000000000 +0200
++++ /home/gabi/NVIDIA-CVE/470CVE/NVIDIA-Linux-x86_64-470.239.06-no-compat32/kernel/conftest.sh	2024-02-03 06:53:55.000000000 +0100
+@@ -313,7 +313,7 @@
+     SYMBOL="$1"
+     TAB='	'
+ 
+-    if grep -e "${TAB}${SYMBOL}${TAB}.*${TAB}EXPORT_SYMBOL.*\$" \
++    if grep -e "${TAB}${SYMBOL}${TAB}.*${TAB}EXPORT_SYMBOL\(_GPL\)\?\s*\$" \
+                "$OUTPUT/Module.symvers" >/dev/null 2>&1; then
+         echo "#define NV_IS_EXPORT_SYMBOL_PRESENT_$SYMBOL 1" |
+             append_conftest "symbols"
+@@ -334,7 +334,7 @@
+     SYMBOL="$1"
+     TAB='	'
+ 
+-    if grep -e "${TAB}${SYMBOL}${TAB}.*${TAB}EXPORT_\(UNUSED_\)*SYMBOL_GPL\$" \
++    if grep -e "${TAB}${SYMBOL}${TAB}.*${TAB}EXPORT_\(UNUSED_\)*SYMBOL_GPL\s*\$" \
+                "$OUTPUT/Module.symvers" >/dev/null 2>&1; then
+         echo "#define NV_IS_EXPORT_SYMBOL_GPL_$SYMBOL 1" |
+             append_conftest "symbols"
+@@ -5031,6 +5031,27 @@
+             compile_check_conftest "$CODE" "NV_DRM_DRIVER_HAS_DUMB_DESTROY" "" "types"
+         ;;
+ 
++        drm_unlocked_ioctl_flag_present)
++            # Determine if DRM_UNLOCKED IOCTL flag is present.
++            #
++            # DRM_UNLOCKED was removed by commit 2798ffcc1d6a ("drm: Remove
++            # locking for legacy ioctls and DRM_UNLOCKED") in Linux
++            # next-20231208.
++            #
++            # DRM_UNLOCKED definition was moved from drmP.h to drm_ioctl.h by
++            # commit 2640981f3600 ("drm: document drm_ioctl.[hc]") in v4.12.
++            CODE="
++            #if defined(NV_DRM_DRM_IOCTL_H_PRESENT)
++            #include <drm/drm_ioctl.h>
++            #endif
++            #if defined(NV_DRM_DRMP_H_PRESENT)
++            #include <drm/drmP.h>
++            #endif
++            int flags = DRM_UNLOCKED;"
++
++            compile_check_conftest "$CODE" "NV_DRM_UNLOCKED_IOCTL_FLAG_PRESENT" "" "types"
++        ;;
++
+         # When adding a new conftest entry, please use the correct format for
+         # specifying the relevant upstream Linux kernel commit.
+         #
+diff -ruN /home/gabi/NVIDIA-CVE/470CVE/NVIDIA-Linux-x86_64-470.223.02-no-compat32/kernel/Kbuild /home/gabi/NVIDIA-CVE/470CVE/NVIDIA-Linux-x86_64-470.239.06-no-compat32/kernel/Kbuild
+--- /home/gabi/NVIDIA-CVE/470CVE/NVIDIA-Linux-x86_64-470.223.02-no-compat32/kernel/Kbuild	2023-10-07 17:54:10.000000000 +0200
++++ /home/gabi/NVIDIA-CVE/470CVE/NVIDIA-Linux-x86_64-470.239.06-no-compat32/kernel/Kbuild	2024-02-03 07:25:55.000000000 +0100
+@@ -69,7 +69,7 @@
+ EXTRA_CFLAGS += -I$(src)/common/inc
+ EXTRA_CFLAGS += -I$(src)
+ EXTRA_CFLAGS += -Wall -MD $(DEFINES) $(INCLUDES) -Wno-cast-qual -Wno-error -Wno-format-extra-args
+-EXTRA_CFLAGS += -D__KERNEL__ -DMODULE -DNVRM -DNV_VERSION_STRING=\"470.223.02\" -Wno-unused-function -Wuninitialized -fno-strict-aliasing -mno-red-zone -mcmodel=kernel -DNV_UVM_ENABLE
++EXTRA_CFLAGS += -D__KERNEL__ -DMODULE -DNVRM -DNV_VERSION_STRING=\"470.239.06\" -Wno-unused-function -Wuninitialized -fno-strict-aliasing -mno-red-zone -mcmodel=kernel -DNV_UVM_ENABLE
+ EXTRA_CFLAGS += $(call cc-option,-Werror=undef,)
+ EXTRA_CFLAGS += -DNV_SPECTRE_V2=$(NV_SPECTRE_V2)
+ EXTRA_CFLAGS += -DNV_KERNEL_INTERFACE_LAYER
+diff -ruN /home/gabi/NVIDIA-CVE/470CVE/NVIDIA-Linux-x86_64-470.223.02-no-compat32/kernel/nvidia/nvidia.Kbuild /home/gabi/NVIDIA-CVE/470CVE/NVIDIA-Linux-x86_64-470.239.06-no-compat32/kernel/nvidia/nvidia.Kbuild
+--- /home/gabi/NVIDIA-CVE/470CVE/NVIDIA-Linux-x86_64-470.223.02-no-compat32/kernel/nvidia/nvidia.Kbuild	2023-10-07 17:54:10.000000000 +0200
++++ /home/gabi/NVIDIA-CVE/470CVE/NVIDIA-Linux-x86_64-470.239.06-no-compat32/kernel/nvidia/nvidia.Kbuild	2024-02-03 07:25:55.000000000 +0100
+@@ -190,6 +190,7 @@
+ NV_CONFTEST_SYMBOL_COMPILE_TESTS += is_export_symbol_present_get_dram_num_channels
+ NV_CONFTEST_SYMBOL_COMPILE_TESTS += is_export_symbol_present_tegra_dram_types
+ NV_CONFTEST_SYMBOL_COMPILE_TESTS += is_export_symbol_present_screen_info
++NV_CONFTEST_SYMBOL_COMPILE_TESTS += is_export_symbol_gpl_screen_info
+ 
+ NV_CONFTEST_TYPE_COMPILE_TESTS += acpi_op_remove
+ NV_CONFTEST_TYPE_COMPILE_TESTS += file_operations
+Binary files /home/gabi/NVIDIA-CVE/470CVE/NVIDIA-Linux-x86_64-470.223.02-no-compat32/kernel/nvidia/nv-kernel.o_binary and /home/gabi/NVIDIA-CVE/470CVE/NVIDIA-Linux-x86_64-470.239.06-no-compat32/kernel/nvidia/nv-kernel.o_binary differ
+diff -ruN /home/gabi/NVIDIA-CVE/470CVE/NVIDIA-Linux-x86_64-470.223.02-no-compat32/kernel/nvidia/nv-mmap.c /home/gabi/NVIDIA-CVE/470CVE/NVIDIA-Linux-x86_64-470.239.06-no-compat32/kernel/nvidia/nv-mmap.c
+--- /home/gabi/NVIDIA-CVE/470CVE/NVIDIA-Linux-x86_64-470.223.02-no-compat32/kernel/nvidia/nv-mmap.c	2023-10-07 17:54:10.000000000 +0200
++++ /home/gabi/NVIDIA-CVE/470CVE/NVIDIA-Linux-x86_64-470.239.06-no-compat32/kernel/nvidia/nv-mmap.c	2024-02-03 07:26:18.000000000 +0100
+@@ -1,6 +1,6 @@
+ /* _NVRM_COPYRIGHT_BEGIN_
+  *
+- * Copyright 1999-2019 by NVIDIA Corporation.  All rights reserved.  All
++ * Copyright 1999-2024 by NVIDIA Corporation.  All rights reserved.  All
+  * information contained herein is proprietary and confidential to NVIDIA
+  * Corporation.  Any use, reproduction, or disclosure without the written
+  * permission of NVIDIA Corporation is prohibited.
+@@ -12,6 +12,7 @@
+ 
+ #include "os-interface.h"
+ #include "nv-linux.h"
++#include "nv-ibmnpu.h"
+ #include "nv_speculation_barrier.h"
+ 
+ /*
+@@ -570,11 +571,9 @@
+             //
+             // This path is similar to the sysmem mapping code.
+             // TODO: Refactor is needed as part of bug#2001704.
+-            // Use pfn_valid to determine whether the physical address has
+-            // backing struct page. This is used to isolate P8 from P9.
+             //
+-            if (!IS_REG_OFFSET(nv, access_start, access_len) &&
+-                (pfn_valid(PFN_DOWN(mmap_start))))
++            if ((nv_get_numa_status(nvl) == NV_NUMA_STATUS_ONLINE) &&
++                !IS_REG_OFFSET(nv, access_start, access_len))
+             {
+                 ret = nvidia_mmap_numa(vma, mmap_context);
+                 if (ret)
+diff -ruN /home/gabi/NVIDIA-CVE/470CVE/NVIDIA-Linux-x86_64-470.223.02-no-compat32/kernel/nvidia/nv-msi.c /home/gabi/NVIDIA-CVE/470CVE/NVIDIA-Linux-x86_64-470.239.06-no-compat32/kernel/nvidia/nv-msi.c
+--- /home/gabi/NVIDIA-CVE/470CVE/NVIDIA-Linux-x86_64-470.223.02-no-compat32/kernel/nvidia/nv-msi.c	2023-10-07 17:54:10.000000000 +0200
++++ /home/gabi/NVIDIA-CVE/470CVE/NVIDIA-Linux-x86_64-470.239.06-no-compat32/kernel/nvidia/nv-msi.c	2024-02-03 07:26:20.000000000 +0100
+@@ -145,7 +145,7 @@
+         {
+             for( j = 0; j < i; j++)
+             {
+-                free_irq(nvl->msix_entries[i].vector, (void *)nvl);
++                free_irq(nvl->msix_entries[j].vector, (void *)nvl);
+             }
+             break;
+         }
+diff -ruN /home/gabi/NVIDIA-CVE/470CVE/NVIDIA-Linux-x86_64-470.223.02-no-compat32/kernel/nvidia/os-interface.c /home/gabi/NVIDIA-CVE/470CVE/NVIDIA-Linux-x86_64-470.239.06-no-compat32/kernel/nvidia/os-interface.c
+--- /home/gabi/NVIDIA-CVE/470CVE/NVIDIA-Linux-x86_64-470.223.02-no-compat32/kernel/nvidia/os-interface.c	2023-10-07 17:54:10.000000000 +0200
++++ /home/gabi/NVIDIA-CVE/470CVE/NVIDIA-Linux-x86_64-470.239.06-no-compat32/kernel/nvidia/os-interface.c	2024-02-03 07:26:19.000000000 +0100
+@@ -1145,9 +1145,12 @@
+      * SYSFB_SIMPLEFB registers a dummy framebuffer which does not contain the
+      * information required by os_get_screen_info(), therefore you need to
+      * fall back onto the screen_info structure.
++     *
++     * After commit b8466fe82b79 ("efi: move screen_info into efi init code")
++     * in v6.7, 'screen_info' is exported as GPL licensed symbol for ARM64.
+      */
+ 
+-#if NV_IS_EXPORT_SYMBOL_PRESENT_screen_info
++#if NV_CHECK_EXPORT_SYMBOL(screen_info)
+     /*
+      * If there is not a framebuffer console, return 0 size.
+      *
+diff -ruN /home/gabi/NVIDIA-CVE/470CVE/NVIDIA-Linux-x86_64-470.223.02-no-compat32/kernel/nvidia/os-mlock.c /home/gabi/NVIDIA-CVE/470CVE/NVIDIA-Linux-x86_64-470.239.06-no-compat32/kernel/nvidia/os-mlock.c
+--- /home/gabi/NVIDIA-CVE/470CVE/NVIDIA-Linux-x86_64-470.223.02-no-compat32/kernel/nvidia/os-mlock.c	2023-10-07 17:54:10.000000000 +0200
++++ /home/gabi/NVIDIA-CVE/470CVE/NVIDIA-Linux-x86_64-470.239.06-no-compat32/kernel/nvidia/os-mlock.c	2024-02-03 07:26:19.000000000 +0100
+@@ -1,6 +1,6 @@
+ /* _NVRM_COPYRIGHT_BEGIN_
+  *
+- * Copyright 1999-2023 by NVIDIA Corporation.  All rights reserved.  All
++ * Copyright 1999-2024 by NVIDIA Corporation.  All rights reserved.  All
+  * information contained herein is proprietary and confidential to NVIDIA
+  * Corporation.  Any use, reproduction, or disclosure without the written
+  * permission of NVIDIA Corporation is prohibited.
+@@ -74,59 +74,10 @@
+     return NV_OK;
+ }
+ 
+-/*!
+- * @brief Pins user IO pages that have been mapped to the user processes virtual
+- *        address space with remap_pfn_range.
+- *
+- * @param[in]     vma VMA that contains the virtual address range given by the
+- *                    start and the page count.
+- * @param[in]     start Beginning of the virtual address range of the IO pages.
+- * @param[in]     page_count Number of pages to pin from start.
+- * @param[in,out] page_array Storage array for pointers to the pinned pages.
+- *                           Must be large enough to contain at least page_count
+- *                           pointers.
+- *
+- * @return NV_OK if the pages were pinned successfully, error otherwise.
+- */
+-static NV_STATUS get_io_pages(struct vm_area_struct *vma,
+-                              NvUPtr start,
+-                              NvU64 page_count,
+-                              struct page **page_array)
+-{
+-    NV_STATUS rmStatus = NV_OK;
+-    NvU64 i, pinned = 0;
+-    unsigned long pfn;
+-
+-    for (i = 0; i < page_count; i++)
+-    {
+-        if ((nv_follow_pfn(vma, (start + (i * PAGE_SIZE)), &pfn) < 0) ||
+-            (!pfn_valid(pfn)))
+-        {
+-            rmStatus = NV_ERR_INVALID_ADDRESS;
+-            break;
+-        }
+-
+-        // Page-backed memory mapped to userspace with remap_pfn_range
+-        page_array[i] = pfn_to_page(pfn);
+-        get_page(page_array[i]);
+-        pinned++;
+-    }
+-
+-    if (pinned < page_count)
+-    {
+-        for (i = 0; i < pinned; i++)
+-            put_page(page_array[i]);
+-        rmStatus = NV_ERR_INVALID_ADDRESS;
+-    }
+-
+-    return rmStatus;
+-}
+-
+ NV_STATUS NV_API_CALL os_lookup_user_io_memory(
+     void   *address,
+     NvU64   page_count,
+-    NvU64 **pte_array,
+-    void  **page_array
++    NvU64 **pte_array
+ )
+ {
+     NV_STATUS rmStatus;
+@@ -174,18 +125,9 @@
+         goto done;
+     }
+ 
+-    if (pfn_valid(pfn))
+-    {
+-        rmStatus = get_io_pages(vma, start, page_count, (struct page **)result_array);
+-        if (rmStatus == NV_OK)
+-            *page_array = (void *)result_array;
+-    }
+-    else
+-    {
+-        rmStatus = get_io_ptes(vma, start, page_count, (NvU64 **)result_array);
+-        if (rmStatus == NV_OK)
+-            *pte_array = (NvU64 *)result_array;
+-    }
++    rmStatus = get_io_ptes(vma, start, page_count, (NvU64 **)result_array);
++    if (rmStatus == NV_OK)
++        *pte_array = (NvU64 *)result_array;
+ 
+ done:
+     nv_mmap_read_unlock(mm);
+diff -ruN /home/gabi/NVIDIA-CVE/470CVE/NVIDIA-Linux-x86_64-470.223.02-no-compat32/kernel/nvidia-drm/nvidia-drm-drv.c /home/gabi/NVIDIA-CVE/470CVE/NVIDIA-Linux-x86_64-470.239.06-no-compat32/kernel/nvidia-drm/nvidia-drm-drv.c
+--- /home/gabi/NVIDIA-CVE/470CVE/NVIDIA-Linux-x86_64-470.223.02-no-compat32/kernel/nvidia-drm/nvidia-drm-drv.c	2023-10-07 17:33:22.000000000 +0200
++++ /home/gabi/NVIDIA-CVE/470CVE/NVIDIA-Linux-x86_64-470.239.06-no-compat32/kernel/nvidia-drm/nvidia-drm-drv.c	2024-02-03 07:04:40.000000000 +0100
+@@ -770,9 +770,21 @@
+                       DRM_RENDER_ALLOW|DRM_UNLOCKED),
+ #endif
+ 
++    /*
++     * DRM_UNLOCKED is implicit for all non-legacy DRM driver IOCTLs since Linux
++     * v4.10 commit fa5386459f06 "drm: Used DRM_LEGACY for all legacy functions"
++     * (Linux v4.4 commit ea487835e887 "drm: Enforce unlocked ioctl operation
++     * for kms driver ioctls" previously did it only for drivers that set the
++     * DRM_MODESET flag), so this will race with SET_CLIENT_CAP. Linux v4.11
++     * commit dcf727ab5d17 "drm: setclientcap doesn't need the drm BKL" also
++     * removed locking from SET_CLIENT_CAP so there is no use attempting to lock
++     * manually. The latter commit acknowledges that this can expose userspace
++     * to inconsistent behavior when racing with itself, but accepts that risk.
++     */
+     DRM_IOCTL_DEF_DRV(NVIDIA_GET_CLIENT_CAPABILITY,
+                       nv_drm_get_client_capability_ioctl,
+                       0),
++
+ #if defined(NV_DRM_ATOMIC_MODESET_AVAILABLE)
+     DRM_IOCTL_DEF_DRV(NVIDIA_GET_CRTC_CRC32,
+                       nv_drm_get_crtc_crc32_ioctl,
+diff -ruN /home/gabi/NVIDIA-CVE/470CVE/NVIDIA-Linux-x86_64-470.223.02-no-compat32/kernel/nvidia-drm/nvidia-drm-helper.h /home/gabi/NVIDIA-CVE/470CVE/NVIDIA-Linux-x86_64-470.239.06-no-compat32/kernel/nvidia-drm/nvidia-drm-helper.h
+--- /home/gabi/NVIDIA-CVE/470CVE/NVIDIA-Linux-x86_64-470.223.02-no-compat32/kernel/nvidia-drm/nvidia-drm-helper.h	2023-10-07 17:33:20.000000000 +0200
++++ /home/gabi/NVIDIA-CVE/470CVE/NVIDIA-Linux-x86_64-470.239.06-no-compat32/kernel/nvidia-drm/nvidia-drm-helper.h	2024-02-03 07:04:39.000000000 +0100
+@@ -508,6 +508,19 @@
+ #endif /* defined(NV_DRM_FORMAT_MODIFIERS_PRESENT) */
+ 
+ /*
++ * DRM_UNLOCKED was removed with linux-next commit 2798ffcc1d6a ("drm: Remove
++ * locking for legacy ioctls and DRM_UNLOCKED"), but it was previously made
++ * implicit for all non-legacy DRM driver IOCTLs since Linux v4.10 commit
++ * fa5386459f06 "drm: Used DRM_LEGACY for all legacy functions" (Linux v4.4
++ * commit ea487835e887 "drm: Enforce unlocked ioctl operation for kms driver
++ * ioctls" previously did it only for drivers that set the DRM_MODESET flag), so
++ * it was effectively a no-op anyway.
++ */
++#if !defined(NV_DRM_UNLOCKED_IOCTL_FLAG_PRESENT)
++#define DRM_UNLOCKED 0
++#endif
++
++/*
+  * drm_vma_offset_exact_lookup_locked() were added
+  * by kernel commit 2225cfe46bcc which was Signed-off-by:
+  *      Daniel Vetter <daniel.vetter@intel.com>
+diff -ruN /home/gabi/NVIDIA-CVE/470CVE/NVIDIA-Linux-x86_64-470.223.02-no-compat32/kernel/nvidia-drm/nvidia-drm.Kbuild /home/gabi/NVIDIA-CVE/470CVE/NVIDIA-Linux-x86_64-470.239.06-no-compat32/kernel/nvidia-drm/nvidia-drm.Kbuild
+--- /home/gabi/NVIDIA-CVE/470CVE/NVIDIA-Linux-x86_64-470.223.02-no-compat32/kernel/nvidia-drm/nvidia-drm.Kbuild	2023-10-07 17:29:37.000000000 +0200
++++ /home/gabi/NVIDIA-CVE/470CVE/NVIDIA-Linux-x86_64-470.239.06-no-compat32/kernel/nvidia-drm/nvidia-drm.Kbuild	2024-02-03 06:55:01.000000000 +0100
+@@ -121,3 +121,4 @@
+ NV_CONFTEST_TYPE_COMPILE_TESTS += drm_connector_has_override_edid
+ NV_CONFTEST_TYPE_COMPILE_TESTS += vm_area_struct_has_const_vm_flags
+ NV_CONFTEST_TYPE_COMPILE_TESTS += drm_driver_has_dumb_destroy
++NV_CONFTEST_TYPE_COMPILE_TESTS += drm_unlocked_ioctl_flag_present
+Binary files /home/gabi/NVIDIA-CVE/470CVE/NVIDIA-Linux-x86_64-470.223.02-no-compat32/kernel/nvidia-modeset/nv-modeset-kernel.o_binary and /home/gabi/NVIDIA-CVE/470CVE/NVIDIA-Linux-x86_64-470.239.06-no-compat32/kernel/nvidia-modeset/nv-modeset-kernel.o_binary differ
+diff -ruN /home/gabi/NVIDIA-CVE/470CVE/NVIDIA-Linux-x86_64-470.223.02-no-compat32/kernel/nvidia-peermem/nvidia-peermem.c /home/gabi/NVIDIA-CVE/470CVE/NVIDIA-Linux-x86_64-470.239.06-no-compat32/kernel/nvidia-peermem/nvidia-peermem.c
+--- /home/gabi/NVIDIA-CVE/470CVE/NVIDIA-Linux-x86_64-470.223.02-no-compat32/kernel/nvidia-peermem/nvidia-peermem.c	2023-10-07 17:34:30.000000000 +0200
++++ /home/gabi/NVIDIA-CVE/470CVE/NVIDIA-Linux-x86_64-470.239.06-no-compat32/kernel/nvidia-peermem/nvidia-peermem.c	2024-02-03 07:06:05.000000000 +0100
+@@ -53,7 +53,13 @@
+ module_param(peerdirect_support, int, S_IRUGO);
+ MODULE_PARM_DESC(peerdirect_support, "Set level of support for Peer-direct, 0 [default] or 1 [legacy, for example MLNX_OFED 4.9 LTS]");
+ 
+-#define peer_err(FMT, ARGS...) printk(KERN_ERR "nvidia-peermem" " %s:%d " FMT, __FUNCTION__, __LINE__, ## ARGS)
++
++#define peer_err(FMT, ARGS...) printk(KERN_ERR "nvidia-peermem" " %s:%d ERROR " FMT, __FUNCTION__, __LINE__, ## ARGS)
++#ifdef NV_MEM_DEBUG
++#define peer_trace(FMT, ARGS...) printk(KERN_DEBUG "nvidia-peermem" " %s:%d TRACE " FMT, __FUNCTION__, __LINE__, ## ARGS)
++#else
++#define peer_trace(FMT, ARGS...) do {} while (0)
++#endif
+ 
+ #if defined(NV_MLNX_IB_PEER_MEM_SYMBOLS_PRESENT)
+ 
+@@ -73,7 +79,10 @@
+ invalidate_peer_memory mem_invalidate_callback;
+ static void *reg_handle;
+ 
++#define NV_MEM_CONTEXT_MAGIC ((u64)0xF1F4F1D0FEF0DAD0ULL)
++
+ struct nv_mem_context {
++    u64 pad1;
+     struct nvidia_p2p_page_table *page_table;
+     struct nvidia_p2p_dma_mapping *dma_mapping;
+     u64 core_context;
+@@ -85,8 +94,22 @@
+     struct task_struct *callback_task;
+     int sg_allocated;
+     struct sg_table sg_head;
++    u64 pad2;
+ };
+ 
++#define NV_MEM_CONTEXT_CHECK_OK(MC) ({                                  \
++    struct nv_mem_context *mc = (MC);                                   \
++    int rc = ((0 != mc) &&                                              \
++              (READ_ONCE(mc->pad1) == NV_MEM_CONTEXT_MAGIC) &&          \
++              (READ_ONCE(mc->pad2) == NV_MEM_CONTEXT_MAGIC));           \
++    if (!rc) {                                                          \
++        peer_trace("invalid nv_mem_context=%px pad1=%016llx pad2=%016llx\n", \
++                   mc,                                                  \
++                   mc?mc->pad1:0,                                       \
++                   mc?mc->pad2:0);                                      \
++    }                                                                   \
++    rc;                                                                 \
++})
+ 
+ static void nv_get_p2p_free_callback(void *data)
+ {
+@@ -96,8 +119,9 @@
+     struct nvidia_p2p_dma_mapping *dma_mapping = NULL;
+ 
+     __module_get(THIS_MODULE);
+-    if (!nv_mem_context) {
+-        peer_err("nv_get_p2p_free_callback -- invalid nv_mem_context\n");
++
++    if (!NV_MEM_CONTEXT_CHECK_OK(nv_mem_context)) {
++        peer_err("detected invalid context, skipping further processing\n");
+         goto out;
+     }
+ 
+@@ -168,9 +192,11 @@
+         /* Error case handled as not mine */
+         return 0;
+ 
++    nv_mem_context->pad1 = NV_MEM_CONTEXT_MAGIC;
+     nv_mem_context->page_virt_start = addr & GPU_PAGE_MASK;
+     nv_mem_context->page_virt_end   = (addr + size + GPU_PAGE_SIZE - 1) & GPU_PAGE_MASK;
+     nv_mem_context->mapped_size  = nv_mem_context->page_virt_end - nv_mem_context->page_virt_start;
++    nv_mem_context->pad2 = NV_MEM_CONTEXT_MAGIC;
+ 
+     ret = nvidia_p2p_get_pages(0, 0, nv_mem_context->page_virt_start, nv_mem_context->mapped_size,
+                                &nv_mem_context->page_table, nv_mem_dummy_callback, nv_mem_context);
+@@ -194,6 +220,7 @@
+     return 1;
+ 
+ err:
++    memset(nv_mem_context, 0, sizeof(*nv_mem_context));
+     kfree(nv_mem_context);
+ 
+     /* Error case handled as not mine */
+@@ -325,6 +352,7 @@
+         sg_free_table(&nv_mem_context->sg_head);
+         nv_mem_context->sg_allocated = 0;
+     }
++    memset(nv_mem_context, 0, sizeof(*nv_mem_context));
+     kfree(nv_mem_context);
+     module_put(THIS_MODULE);
+     return;
+
+
+╔══════════════════════════════════════════╗
+║ cve-2024-0090-0092-r470.diff
+╚══════════════════════════════════════════╝
+diff -ruN /home/gabi/NVIDIA-CVE/470CVE/NVIDIA-Linux-x86_64-470.239.06-no-compat32/kernel/common/inc/nv.h /home/gabi/NVIDIA-CVE/470CVE/NVIDIA-Linux-x86_64-470.256.02-no-compat32/kernel/common/inc/nv.h
+--- /home/gabi/NVIDIA-CVE/470CVE/NVIDIA-Linux-x86_64-470.239.06-no-compat32/kernel/common/inc/nv.h	2024-02-03 07:26:20.000000000 +0100
++++ /home/gabi/NVIDIA-CVE/470CVE/NVIDIA-Linux-x86_64-470.256.02-no-compat32/kernel/common/inc/nv.h	2024-05-02 17:16:36.000000000 +0200
+@@ -540,6 +540,14 @@
+         (((nv)->flags & NV_FLAG_IN_SURPRISE_REMOVAL) != 0)
+ 
+ /*
++ * For console setup by EFI GOP, the base address is BAR1.
++ * For console setup by VBIOS, the base address is BAR2 + 16MB.
++ */
++#define NV_IS_CONSOLE_MAPPED(nv, addr)  \
++        (((addr) == (nv)->bars[NV_GPU_BAR_INDEX_FB].cpu_address) || \
++         ((addr) == ((nv)->bars[NV_GPU_BAR_INDEX_IMEM].cpu_address + 0x1000000)))
++
++/*
+  * NVIDIA ACPI event IDs to be passed into the core NVIDIA
+  * driver for various events like display switch events,
+  * AC/battery events, etc..
+@@ -812,6 +820,8 @@
+ 
+ NvU32     NV_API_CALL nv_get_os_type(void);
+ 
++void      NV_API_CALL nv_get_screen_info(nv_state_t *, NvU64 *, NvU16 *, NvU16 *, NvU16 *, NvU16 *, NvU64 *);
++
+ struct dma_buf;
+ typedef struct nv_dma_buf nv_dma_buf_t;
+ struct drm_gem_object;
+diff -ruN /home/gabi/NVIDIA-CVE/470CVE/NVIDIA-Linux-x86_64-470.239.06-no-compat32/kernel/common/inc/nv-linux.h /home/gabi/NVIDIA-CVE/470CVE/NVIDIA-Linux-x86_64-470.256.02-no-compat32/kernel/common/inc/nv-linux.h
+--- /home/gabi/NVIDIA-CVE/470CVE/NVIDIA-Linux-x86_64-470.239.06-no-compat32/kernel/common/inc/nv-linux.h	2024-02-03 07:26:21.000000000 +0100
++++ /home/gabi/NVIDIA-CVE/470CVE/NVIDIA-Linux-x86_64-470.256.02-no-compat32/kernel/common/inc/nv-linux.h	2024-05-02 17:16:36.000000000 +0200
+@@ -1031,6 +1031,32 @@
+     return VM_FAULT_SIGBUS;
+ }
+ 
++/* Converts BAR index to Linux specific PCI BAR index */
++static inline NvU8 nv_bar_index_to_os_bar_index
++(
++    struct pci_dev *dev,
++    NvU8 nv_bar_index
++)
++{
++    NvU8 bar_index = 0;
++    NvU8 i;
++
++    BUG_ON(nv_bar_index >= NV_GPU_NUM_BARS);
++
++    for (i = 0; i < nv_bar_index; i++)
++    {
++        if (NV_PCI_RESOURCE_FLAGS(dev, bar_index) & PCI_BASE_ADDRESS_MEM_TYPE_64)
++        {
++            bar_index += 2;
++        }
++        else
++        {
++            bar_index++;
++        }
++    }
++
++    return bar_index;
++}
+ 
+ #define NV_PAGE_MASK    (NvU64)(long)PAGE_MASK
+ 
+diff -ruN /home/gabi/NVIDIA-CVE/470CVE/NVIDIA-Linux-x86_64-470.239.06-no-compat32/kernel/common/inc/os-interface.h /home/gabi/NVIDIA-CVE/470CVE/NVIDIA-Linux-x86_64-470.256.02-no-compat32/kernel/common/inc/os-interface.h
+--- /home/gabi/NVIDIA-CVE/470CVE/NVIDIA-Linux-x86_64-470.239.06-no-compat32/kernel/common/inc/os-interface.h	2024-02-03 07:26:21.000000000 +0100
++++ /home/gabi/NVIDIA-CVE/470CVE/NVIDIA-Linux-x86_64-470.256.02-no-compat32/kernel/common/inc/os-interface.h	2024-05-02 17:16:36.000000000 +0200
+@@ -141,7 +141,6 @@
+ NV_STATUS   NV_API_CALL  os_inject_vgx_msi           (NvU16, NvU64, NvU32);
+ NvBool      NV_API_CALL  os_is_grid_supported        (void);
+ NvU32       NV_API_CALL  os_get_grid_csp_support     (void);
+-void        NV_API_CALL  os_get_screen_info          (NvU64 *, NvU16 *, NvU16 *, NvU16 *, NvU16 *, NvU64, NvU64);
+ void        NV_API_CALL  os_bug_check                (NvU32, const char *);
+ NV_STATUS   NV_API_CALL  os_lock_user_pages          (void *, NvU64, void **, NvU32);
+ NV_STATUS   NV_API_CALL  os_lookup_user_io_memory    (void *, NvU64, NvU64 **);
+diff -ruN /home/gabi/NVIDIA-CVE/470CVE/NVIDIA-Linux-x86_64-470.239.06-no-compat32/kernel/Kbuild /home/gabi/NVIDIA-CVE/470CVE/NVIDIA-Linux-x86_64-470.256.02-no-compat32/kernel/Kbuild
+--- /home/gabi/NVIDIA-CVE/470CVE/NVIDIA-Linux-x86_64-470.239.06-no-compat32/kernel/Kbuild	2024-02-03 07:25:55.000000000 +0100
++++ /home/gabi/NVIDIA-CVE/470CVE/NVIDIA-Linux-x86_64-470.256.02-no-compat32/kernel/Kbuild	2024-05-02 17:16:35.000000000 +0200
+@@ -69,7 +69,7 @@
+ EXTRA_CFLAGS += -I$(src)/common/inc
+ EXTRA_CFLAGS += -I$(src)
+ EXTRA_CFLAGS += -Wall -MD $(DEFINES) $(INCLUDES) -Wno-cast-qual -Wno-error -Wno-format-extra-args
+-EXTRA_CFLAGS += -D__KERNEL__ -DMODULE -DNVRM -DNV_VERSION_STRING=\"470.239.06\" -Wno-unused-function -Wuninitialized -fno-strict-aliasing -mno-red-zone -mcmodel=kernel -DNV_UVM_ENABLE
++EXTRA_CFLAGS += -D__KERNEL__ -DMODULE -DNVRM -DNV_VERSION_STRING=\"470.256.02\" -Wno-unused-function -Wuninitialized -fno-strict-aliasing -mno-red-zone -mcmodel=kernel -DNV_UVM_ENABLE
+ EXTRA_CFLAGS += $(call cc-option,-Werror=undef,)
+ EXTRA_CFLAGS += -DNV_SPECTRE_V2=$(NV_SPECTRE_V2)
+ EXTRA_CFLAGS += -DNV_KERNEL_INTERFACE_LAYER
+diff -ruN /home/gabi/NVIDIA-CVE/470CVE/NVIDIA-Linux-x86_64-470.239.06-no-compat32/kernel/nvidia/nv.c /home/gabi/NVIDIA-CVE/470CVE/NVIDIA-Linux-x86_64-470.256.02-no-compat32/kernel/nvidia/nv.c
+--- /home/gabi/NVIDIA-CVE/470CVE/NVIDIA-Linux-x86_64-470.239.06-no-compat32/kernel/nvidia/nv.c	2024-02-03 07:26:18.000000000 +0100
++++ /home/gabi/NVIDIA-CVE/470CVE/NVIDIA-Linux-x86_64-470.256.02-no-compat32/kernel/nvidia/nv.c	2024-05-02 17:16:35.000000000 +0200
+@@ -36,7 +36,11 @@
+ #include "nv-kthread-q.h"
+ #include "nv-pat.h"
+ 
+-#if !defined(CONFIG_RETPOLINE)
++/*
++ * Commit aefb2f2e619b ("x86/bugs: Rename CONFIG_RETPOLINE =>
++ * CONFIG_MITIGATION_RETPOLINE) in v6.8 renamed CONFIG_RETPOLINE.
++ */
++#if !defined(CONFIG_RETPOLINE) && !defined(CONFIG_MITIGATION_RETPOLINE)
+ #include "nv-retpoline.h"
+ #endif
+ 
+@@ -5580,3 +5584,128 @@
+ {
+     return OS_TYPE_LINUX;
+ }
++
++void NV_API_CALL nv_get_screen_info(
++    nv_state_t  *nv,
++    NvU64       *pPhysicalAddress,
++    NvU16       *pFbWidth,
++    NvU16       *pFbHeight,
++    NvU16       *pFbDepth,
++    NvU16       *pFbPitch,
++    NvU64       *pFbSize
++)
++{
++    *pPhysicalAddress = 0;
++    *pFbWidth = *pFbHeight = *pFbDepth = *pFbPitch = *pFbSize = 0;
++
++#if defined(CONFIG_FB) && defined(NV_NUM_REGISTERED_FB_PRESENT)
++    if (num_registered_fb > 0)
++    {
++        int i;
++
++        for (i = 0; i < num_registered_fb; i++)
++        {
++            if (!registered_fb[i])
++                continue;
++
++            /* Make sure base address is mapped to GPU BAR */
++            if (NV_IS_CONSOLE_MAPPED(nv, registered_fb[i]->fix.smem_start))
++            {
++                *pPhysicalAddress = registered_fb[i]->fix.smem_start;
++                *pFbWidth = registered_fb[i]->var.xres;
++                *pFbHeight = registered_fb[i]->var.yres;
++                *pFbDepth = registered_fb[i]->var.bits_per_pixel;
++                *pFbPitch = registered_fb[i]->fix.line_length;
++                *pFbSize = (NvU64)(*pFbHeight) * (NvU64)(*pFbPitch);
++                return;
++            }
++        }
++    }
++#endif
++
++    /*
++     * If the screen info is not found in the registered FBs then fallback
++     * to the screen_info structure.
++     *
++     * The SYSFB_SIMPLEFB option, if enabled, marks VGA/VBE/EFI framebuffers as
++     * generic framebuffers so the new generic system-framebuffer drivers can
++     * be used instead. DRM_SIMPLEDRM drives the generic system-framebuffers
++     * device created by SYSFB_SIMPLEFB.
++     *
++     * SYSFB_SIMPLEFB registers a dummy framebuffer which does not contain the
++     * information required by nv_get_screen_info(), therefore you need to
++     * fall back onto the screen_info structure.
++     *
++     * After commit b8466fe82b79 ("efi: move screen_info into efi init code")
++     * in v6.7, 'screen_info' is exported as GPL licensed symbol for ARM64.
++     */
++
++#if NV_CHECK_EXPORT_SYMBOL(screen_info)
++    /*
++     * If there is not a framebuffer console, return 0 size.
++     *
++     * orig_video_isVGA is set to 1 during early Linux kernel
++     * initialization, and then will be set to a value, such as
++     * VIDEO_TYPE_VLFB or VIDEO_TYPE_EFI if an fbdev console is used.
++     */
++    if (screen_info.orig_video_isVGA > 1)
++    {
++        NvU64 physAddr = screen_info.lfb_base;
++#if defined(VIDEO_CAPABILITY_64BIT_BASE)
++        physAddr |= (NvU64)screen_info.ext_lfb_base << 32;
++#endif
++
++        /* Make sure base address is mapped to GPU BAR */
++        if (NV_IS_CONSOLE_MAPPED(nv, physAddr))
++        {
++            *pPhysicalAddress = physAddr;
++            *pFbWidth = screen_info.lfb_width;
++            *pFbHeight = screen_info.lfb_height;
++            *pFbDepth = screen_info.lfb_depth;
++            *pFbPitch = screen_info.lfb_linelength;
++            *pFbSize = (NvU64)(*pFbHeight) * (NvU64)(*pFbPitch);
++        }
++    }
++#else
++    {
++        nv_linux_state_t *nvl = NV_GET_NVL_FROM_NV_STATE(nv);
++        struct pci_dev *pci_dev = nvl->pci_dev;
++        int i;
++
++        if (pci_dev == NULL)
++            return;
++
++        BUILD_BUG_ON(NV_GPU_BAR_INDEX_IMEM != NV_GPU_BAR_INDEX_FB + 1);
++        for (i = NV_GPU_BAR_INDEX_FB; i <= NV_GPU_BAR_INDEX_IMEM; i++)
++        {
++            int bar_index = nv_bar_index_to_os_bar_index(pci_dev, i);
++            struct resource *gpu_bar_res = &pci_dev->resource[bar_index];
++            struct resource *res = gpu_bar_res->child;
++
++            /*
++             * Console resource will become child resource of pci-dev resource.
++             * Check if child resource start address matches with expected
++             * console start address.
++             */
++            if ((res != NULL) &&
++                NV_IS_CONSOLE_MAPPED(nv, res->start))
++            {
++                NvU32 res_name_len = strlen(res->name);
++
++                /*
++                 * The resource name ends with 'fb' (efifb, vesafb, etc.).
++                 * For simple-framebuffer, the resource name is 'BOOTFB'.
++                 * Confirm if the resources name either ends with 'fb' or 'FB'.
++                 */
++                if ((res_name_len > 2) &&
++                    !strcasecmp((res->name + res_name_len - 2), "fb"))
++                {
++                    *pPhysicalAddress = res->start;
++                    *pFbSize = resource_size(res);
++                    return;
++                }
++            }
++        }
++    }
++#endif
++}
+Binary files /home/gabi/NVIDIA-CVE/470CVE/NVIDIA-Linux-x86_64-470.239.06-no-compat32/kernel/nvidia/nv-kernel.o_binary and /home/gabi/NVIDIA-CVE/470CVE/NVIDIA-Linux-x86_64-470.256.02-no-compat32/kernel/nvidia/nv-kernel.o_binary differ
+diff -ruN /home/gabi/NVIDIA-CVE/470CVE/NVIDIA-Linux-x86_64-470.239.06-no-compat32/kernel/nvidia/os-interface.c /home/gabi/NVIDIA-CVE/470CVE/NVIDIA-Linux-x86_64-470.256.02-no-compat32/kernel/nvidia/os-interface.c
+--- /home/gabi/NVIDIA-CVE/470CVE/NVIDIA-Linux-x86_64-470.239.06-no-compat32/kernel/nvidia/os-interface.c	2024-02-03 07:26:19.000000000 +0100
++++ /home/gabi/NVIDIA-CVE/470CVE/NVIDIA-Linux-x86_64-470.256.02-no-compat32/kernel/nvidia/os-interface.c	2024-05-02 17:16:35.000000000 +0200
+@@ -1095,90 +1095,6 @@
+     return NV_EFI_ENABLED();
+ }
+ 
+-void NV_API_CALL os_get_screen_info(
+-    NvU64 *pPhysicalAddress,
+-    NvU16 *pFbWidth,
+-    NvU16 *pFbHeight,
+-    NvU16 *pFbDepth,
+-    NvU16 *pFbPitch,
+-    NvU64 consoleBar1Address,
+-    NvU64 consoleBar2Address
+-)
+-{
+-    *pPhysicalAddress = 0;
+-    *pFbWidth = *pFbHeight = *pFbDepth = *pFbPitch = 0;
+-
+-#if defined(CONFIG_FB) && defined(NV_NUM_REGISTERED_FB_PRESENT)
+-    if (num_registered_fb > 0)
+-    {
+-        int i;
+-
+-        for (i = 0; i < num_registered_fb; i++)
+-        {
+-            if (!registered_fb[i])
+-                continue;
+-
+-            /* Make sure base address is mapped to GPU BAR */
+-            if ((registered_fb[i]->fix.smem_start == consoleBar1Address) ||
+-                (registered_fb[i]->fix.smem_start == consoleBar2Address))
+-            {
+-                *pPhysicalAddress = registered_fb[i]->fix.smem_start;
+-                *pFbWidth = registered_fb[i]->var.xres;
+-                *pFbHeight = registered_fb[i]->var.yres;
+-                *pFbDepth = registered_fb[i]->var.bits_per_pixel;
+-                *pFbPitch = registered_fb[i]->fix.line_length;
+-                return;
+-            }
+-        }
+-    }
+-#endif
+-
+-    /*
+-     * If the screen info is not found in the registered FBs then fallback
+-     * to the screen_info structure.
+-     *
+-     * The SYSFB_SIMPLEFB option, if enabled, marks VGA/VBE/EFI framebuffers as
+-     * generic framebuffers so the new generic system-framebuffer drivers can
+-     * be used instead. DRM_SIMPLEDRM drives the generic system-framebuffers
+-     * device created by SYSFB_SIMPLEFB.
+-     *
+-     * SYSFB_SIMPLEFB registers a dummy framebuffer which does not contain the
+-     * information required by os_get_screen_info(), therefore you need to
+-     * fall back onto the screen_info structure.
+-     *
+-     * After commit b8466fe82b79 ("efi: move screen_info into efi init code")
+-     * in v6.7, 'screen_info' is exported as GPL licensed symbol for ARM64.
+-     */
+-
+-#if NV_CHECK_EXPORT_SYMBOL(screen_info)
+-    /*
+-     * If there is not a framebuffer console, return 0 size.
+-     *
+-     * orig_video_isVGA is set to 1 during early Linux kernel
+-     * initialization, and then will be set to a value, such as
+-     * VIDEO_TYPE_VLFB or VIDEO_TYPE_EFI if an fbdev console is used.
+-     */
+-    if (screen_info.orig_video_isVGA > 1)
+-    {
+-        NvU64 physAddr = screen_info.lfb_base;
+-#if defined(VIDEO_CAPABILITY_64BIT_BASE)
+-        physAddr |= (NvU64)screen_info.ext_lfb_base << 32;
+-#endif
+-
+-        /* Make sure base address is mapped to GPU BAR */
+-        if ((physAddr == consoleBar1Address) ||
+-            (physAddr == consoleBar2Address))
+-        {
+-            *pPhysicalAddress = physAddr;
+-            *pFbWidth = screen_info.lfb_width;
+-            *pFbHeight = screen_info.lfb_height;
+-            *pFbDepth = screen_info.lfb_depth;
+-            *pFbPitch = screen_info.lfb_linelength;
+-        }
+-    }
+-#endif
+-}
+-
+ void NV_API_CALL os_dump_stack()
+ {
+     dump_stack();
+diff -ruN /home/gabi/NVIDIA-CVE/470CVE/NVIDIA-Linux-x86_64-470.239.06-no-compat32/kernel/nvidia-modeset/nvidia-modeset-linux.c /home/gabi/NVIDIA-CVE/470CVE/NVIDIA-Linux-x86_64-470.256.02-no-compat32/kernel/nvidia-modeset/nvidia-modeset-linux.c
+--- /home/gabi/NVIDIA-CVE/470CVE/NVIDIA-Linux-x86_64-470.239.06-no-compat32/kernel/nvidia-modeset/nvidia-modeset-linux.c	2024-02-03 07:03:55.000000000 +0100
++++ /home/gabi/NVIDIA-CVE/470CVE/NVIDIA-Linux-x86_64-470.256.02-no-compat32/kernel/nvidia-modeset/nvidia-modeset-linux.c	2024-05-02 16:50:44.000000000 +0200
+@@ -45,7 +45,11 @@
+ #include <linux/sched/signal.h>
+ #endif
+ 
+-#if !defined(CONFIG_RETPOLINE)
++/*
++ * Commit aefb2f2e619b ("x86/bugs: Rename CONFIG_RETPOLINE =>
++ * CONFIG_MITIGATION_RETPOLINE) in v6.8 renamed CONFIG_RETPOLINE.
++ */
++#if !defined(CONFIG_RETPOLINE) && !defined(CONFIG_MITIGATION_RETPOLINE)
+ #include "nv-retpoline.h"
+ #endif
+ 
+Binary files /home/gabi/NVIDIA-CVE/470CVE/NVIDIA-Linux-x86_64-470.239.06-no-compat32/kernel/nvidia-modeset/nv-modeset-kernel.o_binary and /home/gabi/NVIDIA-CVE/470CVE/NVIDIA-Linux-x86_64-470.256.02-no-compat32/kernel/nvidia-modeset/nv-modeset-kernel.o_binary differ
+
