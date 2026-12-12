@@ -239,3 +239,26 @@ At the start of a new conversation:
 6. Update this document after a meaningful status transition so the next conversation can resume from recorded facts rather than assumptions.
 
 **Current handoff:** R470 → R390; active candidate CVE-2023-0185; patch for R390 nvos_create_alloc() has not yet been drafted, applied, or build-tested.
+
+
+mindíg mpatch-et használunk a tradicionális gnu patch command helyett.
+
+ mpatch -help
+Apply diff hunks from a file or stdin to a target directory based on context, ignoring line numbers.
+
+Usage: mpatch [OPTIONS] [INPUT_FILE] [TARGET_DIR]
+
+Arguments:
+  [INPUT_FILE]  Path to the input file containing the patch (Markdown, Unified Diff, Aider blocks, or Conflict Markers). Use '-' to read from standard input (stdin). Can be omitted when piping into stdin or using --clipboard
+  [TARGET_DIR]  Path to the target directory to apply patches (defaults to current directory '.' if omitted)
+
+Options:
+  -c, --clipboard                  Input from clipboard instead of a file.
+  -n, --dry-run                    Show what would be done, but don't modify files.
+  -a, --atomic                     Only apply changes to disk if all patches and hunks succeed.
+  -f, --fuzz-factor <FUZZ_FACTOR>  Similarity threshold for fuzzy matching (0.0 to 1.0). Higher is stricter. 0 disables fuzzy matching. [default: 0.7]
+  -R, --reverse                    Reverse the patch before applying.
+  -v, --verbose...                 Increase logging verbosity. Can be used multiple times. -v for info, -vv for debug, -vvv for trace. -vvvv also generates a comprehensive debug report file
+  -h, --help                       Print help (see more with '--help')
+  -V, --version                    Print version
+
