@@ -128,7 +128,7 @@ The following release pairs and diff files are present in `470CVE/CVE-Diffs/`. T
 | 470.161.03 → 470.182.03 | `cve-2023-0180-0199-r470.diff` | March 2023 CVE group | CVE-2023-0185 backport closed; other CVEs not yet individually reviewed |
 | 470.182.03 → 470.199.02 | `cve-2023-25515-25516-r470.diff` | CVE-2023-25515, CVE-2023-25516 | CVE-2023-25515 deferred: no suitable source-level candidate identified; CVE-2023-25516 is the next active candidate |
 | 470.199.02 → 470.223.02 | `cve-2023-31022-r470.diff` | CVE-2023-31022 | Initial source triage only |
-| 470.223.02 → 470.239.06 | `cve-2024-0074-42265-r470.diff` | CVE-2024-0074, CVE-2024-42265 | Not started |
+| 470.223.02 → 470.239.06 | `cve-2024-0074-42265-r470.diff` | CVE-2024-0074, CVE-2022-42265 | Initial source triage only; CVE-to-hunk mapping unresolved |
 | 470.239.06 → 470.256.02 | `cve-2024-0090-0092-r470.diff` | CVE-2024-0090, CVE-2024-0092 | Not started |
 
 ### Confirmed R470 Linux CVEs in the March 2023 bulletin
@@ -366,6 +366,47 @@ The NVIDIA October 2023 bulletin confirms CVE-2023-31022 for R470 Linux, fixed i
 
 Official bulletin: https://nvidia.custhelp.com/app/answers/detail/a_id/5491
 
+
+### 470.223.02 → 470.239.06
+
+Diff: `cve-2024-0074-42265-r470.diff`
+
+Official bulletin:
+https://nvidia.custhelp.com/app/answers/detail/a_id/5520
+
+The February 28, 2024 NVIDIA bulletin confirms the following CVEs
+for the R470 Linux driver branch, fixed in 470.239.06:
+
+- CVE-2024-0074: out-of-bounds memory access after the end of a buffer (CWE-788).
+- CVE-2022-42265: kernel-mode integer overflow (CWE-190).
+
+Keep these CVEs as separate work items.
+
+#### Initial R470 source triage
+
+The 470.223.02 → 470.239.06 diff contains several relevant-looking source changes:
+
+- `nvidia/os-mlock.c`: removes `get_io_pages()` and the `page_array` output path; `os_lookup_user_io_memory()` now uses `get_io_ptes()` exclusively.
+- `nvidia/nv-mmap.c`: changes a NUMA-related memory-mapping condition.
+- `nvidia-peermem/nvidia-peermem.c`: introduces `NV_MEM_CONTEXT_MAGIC` markers and validates the memory context in the P2P free callback.
+
+These changes have not yet been conclusively mapped to either CVE.
+
+#### Initial R390 comparison
+
+- R390.157 has no separate `nvidia-peermem/` directory.
+- R390 does contain `nvidia/nv-p2p.c` and `nvidia/nv-p2p.h`, but these must not be assumed to be equivalent to the missing PeerDirect client module.
+- R390 `nvidia/os-mlock.c` contains `os_lookup_user_io_memory()`, but its implementation differs from both R470 versions.
+- R390 already lacks `get_io_pages()` and the `page_array` parameter. It uses its own per-page PFN iteration.
+- The security relevance of these differences remains unresolved.
+
+#### Current assessment
+
+Initial source triage only. No confirmed CVE-to-hunk mapping, no completed R390 mapping, and no patch.
+
+Do not mark either CVE as fixed or deferred yet. Revisit these issues when they reach the active position in the project queue.
+
+Do not investigate proprietary binary objects or generate bulk symbol/disassembly reports.
 ---
 
 ## 9. New-conversation handoff instructions
