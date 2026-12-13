@@ -1,9 +1,10 @@
 # R470 → R390 CVE Backport Tracker
 
-**Last updated:** 2026-12-12  
+**Last updated:** 2026-12-13  
 **Target source:** NVIDIA Linux proprietary driver R390.157  
 **Current phase:** R470 → R390  
-**Current active CVE:** CVE-2023-25515  
+**Current active CVE:** CVE-2023-25516  
+**Deferred CVE:** CVE-2023-25515 — no suitable source-level candidate identified in the reviewed diff  
 **Overall status:** In progress
 
 This is the single source of truth for project scope, workflow, findings, and handoff status. Keep it current after every meaningful CVE milestone. Do not maintain a separate workflow-update document.
@@ -12,21 +13,22 @@ This is the single source of truth for project scope, workflow, findings, and ha
 
 ## 1. Project objective and scope
 
-The current objective is to identify and backport applicable security fixes from the NVIDIA R470 Linux GPU Display Driver into the R390.157 source tree.
+The current objective is to identify and backport applicable NVIDIA R470 Linux GPU Display Driver security fixes that can reasonably be adapted to R390.157 as **source-level patches**, without requiring changes to opaque proprietary components.
 
 **Current scope is R470 → R390 only.** The later R390 → R340 transfer is a separate phase. Do not mix its findings, patches, or status into this tracker until the R470 → R390 phase is finished. Do not jump directly from R470 to R340.
 
-The goal is not to transplant complete R470 release diffs. The release-to-release diffs are evidence and search aids. Investigate each security issue independently and adapt only its relevant fix to R390.
+This is a practical source-backport project, not an attempt to reproduce every R470 release change or reverse-engineer proprietary binaries. Prioritize security fixes whose implementation can be understood from the available source diffs and adapted independently to R390. The goal is to select a useful subset of backportable fixes; it is not necessary to force a patch for every CVE.
 
 ### Scope and evidence rules
 
-- Work on one CVE at a time. Even when two CVEs appear in the same release diff, keep them as separate work items unless evidence proves they share one inseparable fix.
-- Finish the current issue's investigation, patch, review, packaging, build, source synchronization, and commit before moving to the next CVE.
+- Work on one CVE at a time. Even when several CVEs share a release diff, keep them as separate work items unless evidence proves they share one inseparable fix.
+- Complete the investigation and either **backport** the issue or explicitly **defer** it with a reason before moving to another CVE. A deferred issue is not a fixed issue.
 - Confirm that the CVE applies to the **Linux GPU Display Driver R470 branch**. Do not accidentally include Windows-only, vGPU guest-only, or vGPU Manager-only issues.
-- Do not infer a CVE-to-function mapping from a release version or diff filename alone. Use the NVIDIA bulletin for applicability and the source diff for implementation evidence.
-- A release diff can contain security fixes, kernel API compatibility changes, functional changes, and unrelated changes. Classify them separately; do not copy unrelated hunks into a security patch.
+- Do not infer a CVE-to-function mapping from a release version or diff filename alone. Use the NVIDIA advisory to establish applicability and the source diff to establish implementation evidence.
+- Use a source-first filter: prioritize visible C/C/header changes that plausibly address the advisory's vulnerability class. Establish whether the change is security-related rather than kernel API compatibility, build-system maintenance, or unrelated functional work.
 - Check whether the relevant function, structure, and execution path exist in R390 before planning a backport.
-- Record binary-object changes separately. A textual diff cannot explain changes inside proprietary binary blobs.
+- Do not reverse-engineer `.o_binary` files, generate bulk symbol inventories, or produce full disassemblies. A binary change is only a note that the release changed an opaque component; it is not a reason to start binary analysis.
+- If the reviewed source diff contains no credible source-level candidate and the remaining unexplained changes are opaque binaries, record **no suitable source-level candidate identified** and defer the CVE. Do not claim that the CVE is binary-only, fixed, or absent from R390 without evidence.
 - Do not mark a CVE fixed because a patch was drafted, dry-run checked, or applied. Record every package and validation milestone separately.
 - Avoid unrelated cleanup and refactoring. Keep each patch narrow and independently reviewable.
 
@@ -40,6 +42,7 @@ Track each milestone separately:
 |---|---|
 | NVIDIA advisory | Not checked, Checked |
 | R470 source diff review | Not started, In progress, Reviewed, Binary-only/unknown |
+| Source-level suitability | Not assessed, Candidate identified, No suitable source-level candidate identified, Deferred |
 | R390 mapping | Not checked, Match found, No matching path, Unclear |
 | Patch file | Not started, Drafted, Not applicable, Blocked |
 | `mpatch -n` dry-run | Not run, Passed, Failed |
@@ -49,9 +52,9 @@ Track each milestone separately:
 | Source synchronization (`src` → `patched`) | Not done, Done |
 | Git commit (`develop`) | Not done, Committed |
 
-A code backport is **closed** only when:
+A source-level backport is **closed as completed** only when:
 
-1. The NVIDIA advisory and R470 source evidence have been reviewed.
+1. The NVIDIA advisory and relevant R470 source evidence have been reviewed.
 2. The R390 mapping and adaptation have been reviewed.
 3. A standalone patch file exists and `mpatch -n` passes.
 4. The patch is registered in the package PKGBUILD and `series.resolved`.
@@ -59,28 +62,31 @@ A code backport is **closed** only when:
 6. The resulting build `src` tree is synchronized into the corresponding `patched` source tree.
 7. The validated changes are committed to the `nvidia-390xx-utils` repository's `develop` branch.
 
+An issue may instead be **deferred** when no credible source-level candidate is found, the R390 path is absent, or the available evidence suggests that a safe source-only backport cannot be made. Deferral is a triage outcome only: it does not mean the vulnerability is fixed, not applicable, or absent from R390.
+
 A dry-run is a context/fit check, not an application or build test. Do not infer completion of a later step from an earlier one.
 
 ---
 
 ## 3. Mandatory patch and package workflow
 
-Follow this exact sequence for every CVE:
+Follow this source-first sequence for every CVE:
 
-1. **Confirm applicability.** Read the official NVIDIA bulletin. Record the vulnerability description, affected product and OS, affected R470 branch, and fixed R470 version. Exclude out-of-scope Windows-only or vGPU-only entries.
-2. **Inspect one R470 transition.** Read the relevant per-release diff and identify candidate source hunks. Classify each relevant-looking change as security, compatibility, functional, unrelated, or unresolved/binary.
-3. **Map to R390.** Find the corresponding R390 function or code path. Inspect the necessary surrounding code, declarations, structures, callers, and API contracts. Do not assume R470 and R390 source layouts match.
-4. **Prepare one standalone patch file.** Adapt only the security-relevant change. Preserve R390-specific types, APIs, and structure layout unless changing them is essential to the fix.
-5. **Run an `mpatch` dry-run.** From the target source root, run:
+1. **Confirm applicability.** Read the official NVIDIA advisory. Record the vulnerability description, affected product and OS, affected R470 branch, and fixed R470 version. Exclude out-of-scope Windows-only or vGPU-only entries.
+2. **Screen the release diff.** Inspect the relevant R470 transition's textual source changes. Identify only plausible security-related C/C/header changes. Classify visible changes as security candidate, compatibility/build maintenance, unrelated functional change, or unresolved.
+3. **Apply a practical backportability test.** Ask whether the source change plausibly addresses the stated vulnerability, whether the corresponding R390 code path exists, and whether the fix can be adapted independently without changing opaque proprietary components. Do not equate every change in a fixed release with a CVE fix.
+4. **Defer unsuitable candidates early.** If the visible source diff offers no credible source-level candidate and pursuing the issue would require proprietary-binary analysis or speculation, record the reason and defer the CVE. Do not create large symbol/disassembly reports. Move to the next CVE only after recording this triage outcome.
+5. **Map a credible candidate to R390.** Inspect only the necessary surrounding code, declarations, structures, callers, and API contracts. Do not assume R470 and R390 source layouts match.
+6. **Prepare one standalone patch file.** Adapt only the security-relevant change. Preserve R390-specific types, APIs, and structure layout unless changing them is essential to the fix.
+7. **Run an `mpatch` dry-run.** From the target source root, run:
    ```bash
    mpatch -n < "$PATCH"
    ```
    This checks context/fit only and must not modify the source tree. If it reports errors or unexpected hunks, stop and correct the patch.
-6. **Integrate through packaging, not by hand.** Once the dry-run is clean, add the patch to the package's PKGBUILD patch list and `series.resolved`, following existing conventions. Do not manually apply the patch to the unpacked `source` tree. Do not use `mpatch -a` as a manual-application step.
-7. **Build locally.** Run the established local `nvidia-390xx-utils` package build. Record the actual result. A dry-run is not a build test.
-8. **Synchronize the built source.** Only after a successful local build, copy the resulting build `src` contents into the corresponding `patched` source directory, following the established process.
-9. **Commit the validated result.** Commit the package/patch changes and synchronized source state to the `nvidia-390xx-utils` repository on its `develop` branch. Do not run Git operations inside `~/NVIDIA-390XX-UTILS` or `~/NVIDIA-470XX-UTILS` build/source working directories; commit from the actual package repository.
-10. **Update this tracker.** Record the patch, dry-run, PKGBUILD, series, build, synchronization, and commit statuses separately. Only then move to the next CVE.
+8. **Integrate through packaging, not by hand.** Once the dry-run is clean, add the patch to the package PKGBUILD patch list and `series.resolved`, following existing conventions. Do not manually apply the patch to the unpacked `source` tree. Do not use `mpatch -a` as a manual-application step.
+9. **Build locally.** Run the established local `nvidia-390xx-utils` package build. Record the actual result. A dry-run is not a build test.
+10. **Synchronize and commit.** After a successful local build, synchronize build `src` → `patched`, then commit the validated package changes to the `nvidia-390xx-utils` repository's `develop` branch. Do not run Git operations inside `~/NVIDIA-390XX-UTILS` or `~/NVIDIA-470XX-UTILS` build/source working directories.
+11. **Update this tracker.** Record each milestone and its evidence. Only then move to the next CVE.
 
 ### Tooling constraints
 
@@ -120,9 +126,9 @@ The following release pairs and diff files are present in `470CVE/CVE-Diffs/`. T
 | 470.129.06 → 470.141.03 | `cve-2022-31607-31615-r470.diff` | CVE-2022-31607, CVE-2022-31615 | Not started |
 | 470.141.03 → 470.161.03 | `cve-2022-34670-42264-r470.diff` | CVE-2022-34670, CVE-2022-42264 | Not started |
 | 470.161.03 → 470.182.03 | `cve-2023-0180-0199-r470.diff` | March 2023 CVE group | CVE-2023-0185 backport closed; other CVEs not yet individually reviewed |
-| 470.182.03 → 470.199.02 | `cve-2023-25515-25516-r470.diff` | CVE-2023-25515, CVE-2023-25516 | CVE-2023-25515 is the active work item; CVE-2023-25516 is separate and pending |
+| 470.182.03 → 470.199.02 | `cve-2023-25515-25516-r470.diff` | CVE-2023-25515, CVE-2023-25516 | CVE-2023-25515 deferred: no suitable source-level candidate identified; CVE-2023-25516 is the next active candidate |
 | 470.199.02 → 470.223.02 | `cve-2023-31022-r470.diff` | CVE-2023-31022 | Initial source triage only |
-| 470.223.02 → 470.239.06 | `cve-2024-0074-42265-r470.diff` | CVE-2024-0074, CVE-2022-42265 | Not started |
+| 470.223.02 → 470.239.06 | `cve-2024-0074-42265-r470.diff` | CVE-2024-0074, CVE-2024-42265 | Not started |
 | 470.239.06 → 470.256.02 | `cve-2024-0090-0092-r470.diff` | CVE-2024-0090, CVE-2024-0092 | Not started |
 
 ### Confirmed R470 Linux CVEs in the March 2023 bulletin
@@ -266,9 +272,9 @@ No runtime validation is claimed.
 
 ---
 
-## 6. Active work item: CVE-2023-25515
+## 6. Deferred work item: CVE-2023-25515
 
-**Status: ACTIVE — advisory checked; source triage only; no R390 mapping or patch yet.**
+**Status: DEFERRED — no suitable source-level candidate identified in the reviewed R470 text diff.**
 
 **R470 transition:** 470.182.03 → 470.199.02  
 **R470 diff:** `470CVE/CVE-Diffs/cve-2023-25515-25516-r470.diff`  
@@ -277,29 +283,64 @@ No runtime validation is claimed.
 
 ### Confirmed advisory scope
 
-CVE-2023-25515 affects the NVIDIA GPU Display Driver for Windows and Linux. NVIDIA describes the issue as unexpected untrusted data being parsed (CWE-822). The June 2023 bulletin lists CVE-2023-25515 among the CVEs addressed by the R470 Linux driver branch update, fixed in 470.199.02.
+CVE-2023-25515 affects the NVIDIA GPU Display Driver for Windows and Linux. NVIDIA describes the issue as unexpected untrusted data being parsed (CWE-822). The June 2023 bulletin lists R470 Linux among the affected branches and 470.199.02 as the fixed R470 version.
 
 The advisory establishes product/OS/branch applicability and the fixed version. It does **not** identify the source function or the exact security-fix hunk.
 
-### Initial R470 diff triage
+### Source-first review performed
 
-The 470.182.03 → 470.199.02 diff includes, among other changes:
+The textual 470.182.03 → 470.199.02 diff was reviewed. The relevant visible changes identified so far are:
 
-- VM-flag API compatibility wrappers in `common/inc/nv-mm.h`.
-- New kernel API conftests and corresponding `nvidia.Kbuild` / `conftest.sh` updates.
-- VM-area flag access changes in `nvidia/nv-mmap.c`.
-- DRM callback compatibility changes, including dumb-buffer destroy handling.
-- An `nvidia-drm` GEM error-return change from `NULL` to `ERR_PTR(-ENOMEM)`.
-- Binary changes in `nvidia-modeset`.
+- `vm_flags` wrappers and their use in VM-area code: Linux kernel API compatibility for the const `vm_flags` change.
+- `dumb_destroy` conftest and conditional callback handling: DRM API compatibility.
+- The `nvidia-drm` GEM `NULL` → `ERR_PTR(-ENOMEM)` change in `__nv_drm_gem_nvkms_memory_prime_get_sg_table()`: a callback error-return behavior change, but no evidence currently links it to CVE-2023-25515.
+- The release diff also reports changes to opaque `.o_binary` objects. Their internals have deliberately **not** been reverse-engineered.
 
-These are initial navigation findings only. **No individual hunk has been confirmed as the CVE-2023-25515 security fix.** Do not assume the `NULL` → `ERR_PTR(-ENOMEM)` change or a VM API compatibility wrapper is the vulnerability fix.
+The visible source changes reviewed do not currently provide a credible, CVE-correlated source-level patch candidate. The `NULL` → `ERR_PTR(-ENOMEM)` hunk is not being treated as the security fix without supporting evidence.
+
+### Triage decision and limits
+
+**Decision: DEFER.** No R390 mapping or patch will be attempted on the current evidence. Do not spend time on symbol inventories, full disassembly, hex dumps, or proprietary-binary reverse engineering for this project.
+
+This is a project-scope decision, not a claim that the CVE is fixed, not applicable to R390, or necessarily binary-only. The available evidence is insufficient to identify a suitable source-level backport.
+
+### Milestone status
+
+| Item | Status |
+|---|---|
+| NVIDIA advisory checked | Checked |
+| R470 textual source diff reviewed | Reviewed for source-level candidates |
+| Source-level suitability | No suitable source-level candidate identified |
+| R390 mapping | Not pursued |
+| Patch file | Not started — deferred |
+| `mpatch -n` dry-run | Not applicable |
+| PKGBUILD / `series.resolved` integration | Not applicable |
+| Local package build | Not run |
+| `src` → `patched` synchronization | Not applicable |
+| Commit to `develop` | Not applicable |
+
+Do not mark this CVE as fixed. Revisit only if new source-level evidence becomes available.
+
+## 7. Active work item: CVE-2023-25516
+
+**Status: ACTIVE NEXT CANDIDATE — advisory checked; source-level review for this CVE is still to be performed.**
+
+**R470 transition:** 470.182.03 → 470.199.02  
+**R470 diff:** `470CVE/CVE-Diffs/cve-2023-25515-25516-r470.diff`  
+**Official bulletin:** https://nvidia.custhelp.com/app/answers/detail/a_id/5468  
+**Fixed R470 version:** 470.199.02
+
+The June 2023 NVIDIA bulletin identifies CVE-2023-25516 as a Linux GPU Display Driver kernel-mode integer-overflow issue (CWE-190), affecting the R470 Linux branch and fixed in 470.199.02.
+
+This CVE shares a release diff with CVE-2023-25515, but it is a separate work item. Do not assume that the `NULL` → `ERR_PTR(-ENOMEM)` change or any VM/DRM compatibility change is its fix.
 
 ### Current milestone status
 
 | Item | Status |
 |---|---|
 | NVIDIA advisory checked | Checked |
-| R470 source diff review | Initial triage only — in progress |
+| R470 source diff review for this CVE | Not started |
+| Source-level suitability | Not assessed |
 | R390 mapping | Not checked |
 | Patch file | Not started |
 | `mpatch -n` dry-run | Not run |
@@ -311,23 +352,11 @@ These are initial navigation findings only. **No individual hunk has been confir
 
 ### Next action
 
-Continue CVE-2023-25515 only: inspect the R470 diff in context, identify the security-relevant source change using evidence, then locate and inspect the corresponding R390 code path. Do not draft a patch until the R470-to-R390 mapping is supported. Do not start CVE-2023-25516 during this work item.
-
----
-
-## 7. Separate pending work item: CVE-2023-25516
-
-**Status: NOT STARTED — deliberately held until CVE-2023-25515 is closed.**
-
-CVE-2023-25516 is a separate Linux kernel-mode integer-overflow issue (CWE-190) in the June 2023 NVIDIA bulletin. R470 Linux is listed as affected, with 470.199.02 as the fixed version.
-
-It shares the 470.182.03 → 470.199.02 release diff with CVE-2023-25515, but that does not make the two issues one patch or one work item. After CVE-2023-25515 is closed, return to this bulletin and diff and investigate CVE-2023-25516 independently.
-
----
+Apply the source-first filter specifically to CVE-2023-25516: inspect the textual hunks in the 470.182.03 → 470.199.02 diff for changes plausibly related to integer arithmetic, sizes, bounds, or validation. Verify a credible security relationship before mapping anything to R390. If no suitable source-level candidate is visible, defer it rather than investigating opaque binaries.
 
 ## 8. Initial triage notes for later groups
 
-These notes are preliminary. They must not interrupt the active CVE-2023-25515 work item.
+These notes are preliminary. They must not interrupt the active CVE-2023-25516 work item.
 
 ### 470.199.02 → 470.223.02
 
@@ -346,9 +375,11 @@ At the start of a new conversation:
 1. Read this tracker first.
 2. Respect the **Current phase** and **Current active CVE** above.
 3. Continue the active CVE only; do not restart completed investigation or jump to a later diff.
-4. Do not begin CVE-2023-25516 until CVE-2023-25515 is closed or explicitly blocked.
-5. Do not inspect unrelated source groups until the active item is closed.
-6. Ask for local command output only when it is needed to resolve a specific source question. The assistant cannot inspect the user's local source tree directly.
-7. Update this document after a meaningful status transition so the next conversation can resume from recorded facts rather than assumptions.
+4. Treat deferred issues as unresolved, not fixed. Revisit them only if new source-level evidence appears or the project scope changes.
+5. Do not inspect unrelated source groups until the active item is completed or deferred.
+6. Ask for local command output only when it is needed to resolve a specific, narrowly defined source question. Prefer concise, bounded output or a small report file; never request bulk symbol tables, full disassembly, or huge terminal dumps.
+7. Do not reverse-engineer proprietary `.o_binary` files for this source-backport project.
+8. Update this document after a meaningful status transition so the next conversation can resume from recorded facts rather than assumptions.
 
-**Current handoff:** R470 → R390; CVE-2023-0185 is closed (10/10 successful local builds, source synchronization done, commit `1aa61c7b313c7e1a7bd7eecbec39c2c3ed8beb4e`). Active work item: CVE-2023-25515; advisory checked, R470 diff triage only, R390 mapping not yet established. CVE-2023-25516 remains separate and pending.
+**Current handoff:** R470 → R390; CVE-2023-0185 is closed (10/10 successful local builds, source synchronization done, commit `1aa61c7b313c7e1a7bd7eecbec39c2c3ed8beb4e`). CVE-2023-25515 is deferred because the reviewed textual R470 diff did not provide a credible source-level candidate; it is not marked fixed. Active work item: CVE-2023-25516; advisory checked, CVE-specific source review and R390 mapping not yet performed.
+
