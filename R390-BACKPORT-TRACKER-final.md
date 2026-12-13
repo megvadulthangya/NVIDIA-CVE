@@ -3,7 +3,7 @@
 **Last updated:** 2026-12-13  
 **Target source:** NVIDIA Linux proprietary driver R390.157  
 **Current phase:** R470 → R390  
-**Current active CVE:** CVE-2023-0184 — advisory and R470 source-diff review
+**Current active CVE:** CVE-2023-0187 — advisory review
 **Previously deferred, now unresolved:** CVE-2023-25515, CVE-2023-25516  
 **Overall status:** In progress
 
@@ -58,6 +58,7 @@ The following distinction is important:
 - **CVE-2023-0198:** investigated; deferred as source-level backport. Its findings are documented in section 7.
 - **CVE-2023-0189:** investigated; deferred for the current source-level backport project because no corresponding R390 Tegra NVHOST / syncpoint / out-fence path was identified. R390 vulnerability status remains unresolved.
 - **CVE-2023-0180:** investigated; deferred for the current source-level backport project because no CVE-specific R470 source hunk was mapped to an R390 implementation. A possible EDID buffer-size validation issue was observed, but its relationship to this CVE remains unconfirmed. R390 vulnerability status remains unresolved.
+- **CVE-2023-0184:** investigated; deferred for the current source-level backport project because the reviewed R470 transition contains no mapped NVKMS source fix and the relevant nvKmsIoctl() implementation is not present in the inspected open-source C/header files. R390 vulnerability status remains unresolved.
 - **CVE-2023-25515 and CVE-2023-25516:** previous deferral decisions withdrawn; both remain unresolved.
 - Other CVEs with only preliminary diff screening remain unresolved or not yet individually reviewed.
 
@@ -185,7 +186,7 @@ CVE identifiers in filenames are labels, not proof of product/OS applicability. 
 | 470.103.01 → 470.129.06 | `cve-2022-28181-28192-r470.diff` | CVE-2022-28181, CVE-2022-28192              | Not started                                                                     |
 | 470.129.06 → 470.141.03 | `cve-2022-31607-31615-r470.diff` | CVE-2022-31607, CVE-2022-31615              | Not started                                                                     |
 | 470.141.03 → 470.161.03 | `cve-2022-34670-42264-r470.diff` | CVE-2022-34670, CVE-2022-42264 | CVE-2022-34670 closed: upstream fixed in R390.157; no additional backport. Exact source mapping unresolved. CVE-2022-42264 is not listed for R390 Linux |
-| 470.161.03 → 470.182.03 | `cve-2023-0180-0199-r470.diff` | March 2023 CVE group | CVE-2023-0185 backport closed; CVE-2023-0189 deferred; CVE-2023-0198 deferred; CVE-2023-0180 investigated and deferred (no confirmed CVE-specific source hunk; separate EDID size-bound concern remains unverified); remaining CVEs not individually reviewed |
+| 470.161.03 → 470.182.03 | `cve-2023-0180-0199-r470.diff` | March 2023 CVE group | CVE-2023-0185 backport closed; CVE-2023-0180 and CVE-2023-0184 investigated and deferred; CVE-2023-0189 and CVE-2023-0198 deferred; remaining CVEs not individually reviewed |
 | 470.182.03 → 470.199.02 | `cve-2023-25515-25516-r470.diff` | CVE-2023-25515, CVE-2023-25516              | Preliminary source screening only; both unresolved; previous deferral withdrawn |
 | 470.199.02 → 470.223.02 | `cve-2023-31022-r470.diff`       | CVE-2023-31022                              | Preliminary source triage only; unresolved; not currently active                |
 | 470.223.02 → 470.239.06 | `cve-2024-0074-42265-r470.diff`  | CVE-2024-0074, CVE-2022-42265               | Preliminary source triage only; both unresolved                                 |
@@ -243,7 +244,7 @@ The March 30, 2023 NVIDIA GPU Display Driver bulletin lists the following CVEs f
 
 The filename `cve-2023-0180-0199-r470.diff` is a range-style label; it does not mean every CVE number in that interval affects R470 Linux.
 
-Only CVE-2023-0185 has a completed backport documented in this tracker. CVE-2023-0198 has been investigated and deferred as a source-level backport. The other CVEs must be reviewed individually.
+Only CVE-2023-0185 has a completed backport documented in this tracker. CVE-2023-0180, CVE-2023-0184, CVE-2023-0189, and CVE-2023-0198 have been investigated and deferred as source-level backports; their R390 vulnerability status remains unresolved where stated in their individual sections. The other CVEs must be reviewed individually.
 
 Official bulletin:
 
@@ -549,7 +550,58 @@ CVE-2023-0180 is deferred for the current source-level R470 → R390 backport pr
 | `src` → `patched` synchronization | Not applicable |
 | Commit to `develop` | Not applicable |
 
-## **10. Unresolved work item: CVE-2023-25515**
+## **10. Investigated work item: CVE-2023-0184**
+
+**Status: DEFERRED — no verifiable CVE-specific source-level R390 backport candidate identified; R390 vulnerability status remains unresolved.**
+
+**R470 transition:** 470.161.03 → 470.182.03\\
+**R470 diff:** `470CVE/CVE-Diffs/cve-2023-0180-0199-r470.diff`\\
+**Official bulletin:** [NVIDIA March 2023 bulletin](https://nvidia.custhelp.com/app/answers/detail/a_id/5452)\\
+**Debian security tracker:** [CVE-2023-0184](https://security-tracker.debian.org/tracker/CVE-2023-0184)\\
+**Fixed R470 version:** 470.182.03
+
+### **Advisory and applicability**
+
+NVIDIA identifies CVE-2023-0184 as a kernel-mode layer handler issue affecting the Linux and Windows GPU Display Driver, classified as CWE-822 (Untrusted Pointer Dereference), with CVSS 8.8. The NVIDIA Linux branch table lists R470, with 470.182.03 as the fixed version, but does not list R390. Debian's security tracker lists the R390 390.157-17 package as vulnerable. Therefore, this investigation does not establish that R390 is unaffected or fixed.
+
+### **R470 source review**
+
+The 470.161.03 → 470.182.03 textual diff was reviewed for the NVKMS path. The visible implementations of `nvkms_copyin()` and `nvkms_copyout()` in `nvidia-modeset/nvidia-modeset-linux.c`, together with `nvKmsNvU64ToPointer()` and `nvKmsNvU64AddressIsSafe()` in `nvidia-modeset/nvkms-ioctl.h`, are unchanged between the two R470 source snapshots. These files are not changed in the textual R470 release diff.
+
+The wrappers perform user-memory access through `copy_from_user()` and `copy_to_user()`. `nvKmsNvU64AddressIsSafe()` checks whether converting the `NvU64` address to `NvUPtr` would lose bits; it does not itself validate that the address refers to accessible memory.
+
+The ioctl path forwards the address and size to `nvKmsIoctl()`, but the implementation of that handler is not present in the inspected open-source C/header files. The release diff changes opaque `.o_binary` components, including `nvidia-modeset/nv-modeset-kernel.o_binary`, but no evidence maps those binary changes specifically to CVE-2023-0184. They are not reverse-engineered in this project.
+
+### **R390 source investigation**
+
+R390.157 contains the same visible `nvkms_copyin()` / `nvkms_copyout()` wrapper pattern and the same `NvU64`-to-pointer conversion and width-preservation check. The ioctl forwarding path likewise reaches `nvKmsIoctl()`, whose implementation was not found in the inspected open-source C/header files.
+
+The inspected source therefore does not expose the internal handler logic needed to establish whether the untrusted-pointer condition described by the advisory exists in R390 or how the R470 fix was implemented. The wrapper code alone is not evidence of a vulnerable dereference: the actual user-memory copies use the kernel's checked `copy_from_user()` / `copy_to_user()` helpers.
+
+### **Decision and limitations**
+
+No patch was created. The reviewed R470 transition contains no confirmed CVE-specific NVKMS source hunk that can be mapped to R390. Proceeding would require assumptions about the internal `nvKmsIoctl()` implementation or analysis of opaque binary components, neither of which is justified within this source-level backport project.
+
+CVE-2023-0184 is therefore deferred for the current R470 → R390 source-level backport project only. This does not establish that R390 is unaffected or fixed; its vulnerability status remains unresolved.
+
+### **Milestone status**
+
+| Item | Status |
+|---|---|
+| NVIDIA advisory checked | Checked |
+| R470 textual source diff | Reviewed; no CVE-specific NVKMS C/header hunk identified |
+| Source-level suitability | No verifiable source-level backport candidate identified |
+| R390 applicability | Not listed in NVIDIA's branch table; Debian lists R390 390.157-17 as vulnerable |
+| R390 mapping | `nvKmsIoctl()` implementation not present in inspected open-source C/header files |
+| Existing R390 fix verification | Not established |
+| Patch file | Not applicable |
+| `mpatch -n` dry-run | Not applicable |
+| PKGBUILD / `series.resolved` integration | Not applicable |
+| Local package build | Not applicable |
+| `src` → `patched` synchronization | Not applicable |
+| Commit to `develop` | Not applicable |
+
+## **11. Unresolved work item: CVE-2023-25515**
 
 **Status: UNRESOLVED — preliminary R470 source screening performed; no completed R390 code-path investigation.**
 
@@ -603,7 +655,7 @@ This CVE is neither marked fixed nor finally deferred.
 
 Do not mark this CVE as fixed or deferred based on the preliminary review.
 
-## **11. Unresolved work item: CVE-2023-25516**
+## **12. Unresolved work item: CVE-2023-25516**
 
 **Status: UNRESOLVED — preliminary R470 source screening performed; no completed R390 code-path investigation.**
 
@@ -659,7 +711,7 @@ This CVE is neither marked fixed nor finally deferred.
 
 Do not mark this CVE as fixed or deferred based on the preliminary review.
 
-## **12. Unresolved work item: CVE-2023-31022**
+## **13. Unresolved work item: CVE-2023-31022**
 
 **Status: UNRESOLVED — initial R470 source triage only; no confirmed security hunk or R390 mapping.**
 
@@ -714,7 +766,7 @@ Do not mark this CVE as fixed or deferred.
 | `src` → `patched` synchronization | Not done                                  |
 | Commit to `develop`               | Not done                                  |
 
-## **13. Separate issue: CVE-2022-42264**
+## **14. Separate issue: CVE-2022-42264**
 
 **Status: OUTSIDE THE CURRENT R390 BACKPORT QUEUE — not listed in NVIDIA's R390 Linux branch CVE list in the November 2022 bulletin.**
 
@@ -743,7 +795,7 @@ CVE-2022-42264 and CVE-2022-34670 are separate vulnerabilities with different ad
 
 No R390 patch is planned for CVE-2022-42264 under the current scope.
 
-## **14. Preliminary work queue: 2024 release transition**
+## **15. Preliminary work queue: 2024 release transition**
 
 ### **470.223.02 → 470.239.06**
 
@@ -786,7 +838,7 @@ Neither CVE is marked fixed or deferred.
 
 Do not investigate proprietary binary objects or generate bulk symbol/disassembly reports.
 
-## **15. Later work queue: 2024 release transition**
+## **16. Later work queue: 2024 release transition**
 
 ### **470.239.06 → 470.256.02**
 
@@ -801,7 +853,7 @@ No individual source-level investigation is recorded here yet.
 
 Do not infer CVE-to-hunk mappings from the filename. Confirm each issue against the official NVIDIA advisory and review each CVE separately when it reaches the active position in the queue.
 
-## **16. New-conversation handoff instructions**
+## **17. New-conversation handoff instructions**
 
 At the start of a new conversation:
 
@@ -831,8 +883,10 @@ CVE-2023-0198 is deferred as a source-level backport. The R470 diff contains an 
 
 CVE-2023-0180 is deferred for the current source-level backport project. The R470.161.03 → R470.182.03 diff contains no confirmed CVE-specific source hunk. R390 has a potential EDID buffer-size validation issue after `getDynamicDisplayInfo()`, but the KMS implementation and CVE relationship were not established. The same return-copy sequence is unchanged in both reviewed R470 versions. No CVE-specific patch was created; R390 vulnerability status remains unresolved.
 
+CVE-2023-0184 is deferred for the current source-level backport project. The visible NVKMS user-pointer wrappers are unchanged across the reviewed R470 transition; the ioctl forwarding path reaches an internal `nvKmsIoctl()` implementation that is not present in the inspected open-source C/header files. The release diff changes opaque `.o_binary` components, but no CVE-specific mapping was established. No patch was created; R390 vulnerability status remains unresolved.
+
 CVE-2023-25515 and CVE-2023-25516 remain unresolved. Their previous deferral decisions were withdrawn.
 
 CVE-2023-31022 and the 2024 CVE group remain preliminary or unreviewed.
 
-**Next active item:** CVE-2023-0184 — review the NVIDIA advisory, then inspect the corresponding R470 source changes before mapping any candidate to R390.
+**Next active item:** CVE-2023-0187 — review the NVIDIA advisory, then inspect the corresponding R470 source changes before mapping any candidate to R390.
