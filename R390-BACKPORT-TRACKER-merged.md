@@ -3,7 +3,8 @@
 **Last updated:** 2026-12-13  
 **Target source:** NVIDIA Linux proprietary driver R390.157  
 **Current phase:** R470 → R390  
-**Current active CVE:** CVE-2023-25516  
+**Current active CVE:** CVE-2023-31022
+**Deferred CVE:** CVE-2023-25515, CVE-2023-25516  
 **Deferred CVE:** CVE-2023-25515 — no suitable source-level candidate identified in the reviewed diff  
 **Overall status:** In progress
 
@@ -126,7 +127,7 @@ The following release pairs and diff files are present in `470CVE/CVE-Diffs/`. T
 | 470.129.06 → 470.141.03 | `cve-2022-31607-31615-r470.diff` | CVE-2022-31607, CVE-2022-31615 | Not started |
 | 470.141.03 → 470.161.03 | `cve-2022-34670-42264-r470.diff` | CVE-2022-34670, CVE-2022-42264 | Not started |
 | 470.161.03 → 470.182.03 | `cve-2023-0180-0199-r470.diff` | March 2023 CVE group | CVE-2023-0185 backport closed; other CVEs not yet individually reviewed |
-| 470.182.03 → 470.199.02 | `cve-2023-25515-25516-r470.diff` | CVE-2023-25515, CVE-2023-25516 | CVE-2023-25515 deferred: no suitable source-level candidate identified; CVE-2023-25516 is the next active candidate |
+| 470.182.03 → 470.199.02 |  CVE-2023-25515 and CVE-2023-25516 deferred: no suitable source-level candidate identified |
 | 470.199.02 → 470.223.02 | `cve-2023-31022-r470.diff` | CVE-2023-31022 | Initial source triage only |
 | 470.223.02 → 470.239.06 | `cve-2024-0074-42265-r470.diff` | CVE-2024-0074, CVE-2022-42265 | Initial source triage only; CVE-to-hunk mapping unresolved |
 | 470.239.06 → 470.256.02 | `cve-2024-0090-0092-r470.diff` | CVE-2024-0090, CVE-2024-0092 | Not started |
@@ -321,9 +322,9 @@ This is a project-scope decision, not a claim that the CVE is fixed, not applica
 
 Do not mark this CVE as fixed. Revisit only if new source-level evidence becomes available.
 
-## 7. Active work item: CVE-2023-25516
+## 7. Deferred work item: CVE-2023-25516
 
-**Status: ACTIVE NEXT CANDIDATE — advisory checked; source-level review for this CVE is still to be performed.**
+**Status: DEFERRED — no suitable source-level candidate identified in the reviewed R470 text diff.**
 
 **R470 transition:** 470.182.03 → 470.199.02  
 **R470 diff:** `470CVE/CVE-Diffs/cve-2023-25515-25516-r470.diff`  
