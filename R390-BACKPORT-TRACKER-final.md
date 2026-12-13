@@ -3,7 +3,7 @@
 **Last updated:** 2026-12-13  
 **Target source:** NVIDIA Linux proprietary driver R390.157  
 **Current phase:** R470 → R390  
-**Current active CVE:** CVE-2022-34670  
+**Current active CVE:** None — CVE-2022-34670 closed; next item not yet selected  
 **Previously deferred, now unresolved:** CVE-2023-25515, CVE-2023-25516  
 **Overall status:** In progress
 
@@ -181,7 +181,7 @@ CVE identifiers in filenames are labels, not proof of product/OS applicability. 
 | 470.94 → 470.103.01     | `cve-2022-21813-21814-r470.diff` | CVE-2022-21813, CVE-2022-21814              | Not started                                                                     |
 | 470.103.01 → 470.129.06 | `cve-2022-28181-28192-r470.diff` | CVE-2022-28181, CVE-2022-28192              | Not started                                                                     |
 | 470.129.06 → 470.141.03 | `cve-2022-31607-31615-r470.diff` | CVE-2022-31607, CVE-2022-31615              | Not started                                                                     |
-| 470.141.03 → 470.161.03 | `cve-2022-34670-42264-r470.diff` | CVE-2022-34670, CVE-2022-42264              | CVE-2022-34670 active; CVE-2022-42264 separate and not listed for R390 Linux    |
+| 470.141.03 → 470.161.03 | `cve-2022-34670-42264-r470.diff` | CVE-2022-34670, CVE-2022-42264 | CVE-2022-34670 closed: upstream fixed in R390.157; no additional backport. Exact source mapping unresolved. CVE-2022-42264 is not listed for R390 Linux |
 | 470.161.03 → 470.182.03 | `cve-2023-0180-0199-r470.diff`   | March 2023 CVE group                        | CVE-2023-0185 backport closed; other CVEs not individually reviewed             |
 | 470.182.03 → 470.199.02 | `cve-2023-25515-25516-r470.diff` | CVE-2023-25515, CVE-2023-25516              | Preliminary source screening only; both unresolved; previous deferral withdrawn |
 | 470.199.02 → 470.223.02 | `cve-2023-31022-r470.diff`       | CVE-2023-31022                              | Preliminary source triage only; unresolved; not currently active                |
@@ -368,281 +368,18 @@ No runtime validation is claimed.
 | `src` → `patched` synchronization            | Done                                                               |
 | Commit to `develop`                          | Committed                                                          |
 
-## **6. Active work item: CVE-2022-34670**
+## 6. Completed: CVE-2022-34670
 
-**Status: ACTIVE — R470 source change identified; R390 implementation under investigation; no patch drafted.**
+**Status: CLOSED — upstream-fixed in R390.157; no additional backport required.**
 
-**R470 transition:** 470.141.03 → 470.161.03\
-**R470 diff:** `470CVE/CVE-Diffs/cve-2022-34670-42264-r470.diff`\
-**Full hunk review:** `470CVE/hunks/cve-2022-34670-42264-r470.full.txt`\
-**Official bulletin:** [https://nvidia.custhelp.com/app/answers/detail/a_id/5415](https://nvidia.custhelp.com/app/answers/detail/a_id/5415?utm_source=chatgpt.com)\
-**R470 fixed version:** 470.161.03\
-**R390 fixed version:** 390.157
+- NVIDIA lists R390.157 as the fixed version for CVE-2022-34670.
+- Debian's changelog confirms that the upstream R390.157 release addresses this CVE.
+- R470.161.03 changes `pages` from `unsigned int` to `NvU64` in `nvidia_mmap_numa()`.
+- R390.157 uses a structurally different PPC64LE mapping implementation.
+- The remaining R390 `unsigned int pages` was investigated, but no evidence established that it represents an unfixed instance of this CVE.
+- The exact source-level implementation of the upstream fix in R390.157 remains unidentified.
 
-### **Confirmed advisory scope**
-
-The November 2022 NVIDIA bulletin identifies CVE-2022-34670 as a Linux GPU Display Driver kernel-mode layer handler vulnerability involving truncation errors.
-
-The stated problem occurs when a primitive is cast to a smaller primitive type and information is lost during conversion.
-
-The bulletin associates the issue with CWE-197.
-
-The NVIDIA Linux branch list includes both R470 and R390 for this CVE:
-
-- R470 fixed version: 470.161.03
-- R390 fixed version: 390.157
-
-**Important target-version implication:**
-
-This project targets R390.157, which NVIDIA already lists as the fixed R390 release for CVE-2022-34670.
-
-Consequently, the current task is first to verify where and how the existing R390.157 source contains the vendor fix. The presence of a suspicious-looking type in one R390 code path does not by itself prove that the CVE remains unfixed or that this path corresponds to the R470 change.
-
-### **R470 source change**
-
-The R470.141.03 → R470.161.03 comparison identifies a concrete type change in:
-
-`kernel/nvidia/nv-mmap.c`
-
-The relevant function is `nvidia_mmap_numa()`.
-
-R470.141.03:
-
-```
-NvU64 start, addr;
-unsigned int pages;
-NvU64 i;
-
-pages = NV_VMA_SIZE(vma) >> PAGE_SHIFT;
-```
-
-R470.161.03:
-
-```
-NvU64 start, addr;
-NvU64 pages;
-NvU64 i;
-
-pages = NV_VMA_SIZE(vma) >> PAGE_SHIFT;
-```
-
-The surrounding code includes:
-
-```
-if (mmap_context->num_pages < pages)
-{
-    return -EINVAL;
-}
-
-for (i = 0, addr = mmap_context->page_array[0]; i < pages;
-     addr = mmap_context->page_array[++i], start += PAGE_SIZE)
-```
-
-The visible R470 change is therefore:
-
-```
-- unsigned int pages;
-+ NvU64 pages;
-```
-
-This is consistent with the advisory's truncation-error description, but NVIDIA does not publish a direct CVE-to-function mapping.
-
-The `nvidia_mmap_numa()` change is a credible candidate, not a vendor-confirmed mapping.
-
-### **R390 source investigation**
-
-R390.157 does not contain the same standalone `nvidia_mmap_numa()` implementation or the same `page_array` / `num_pages` mapping-context fields.
-
-The R390 `nv_alloc_mapping_context_t` structure in `kernel/common/inc/nv.h` contains:
-
-```
-typedef struct nv_alloc_mapping_context_s {
-    void  *alloc;
-    NvU64  page_index;
-    NvU64  mmap_start;
-    NvU64  mmap_size;
-    NvU64  access_start;
-    NvU64  access_size;
-    NvU64  remap_prot_extra;
-    NvU32  prot;
-    NvBool bValid;
-} nv_alloc_mapping_context_t;
-```
-
-There is no `page_array` and no `num_pages` member in this structure.
-
-R390 instead contains a PPC64LE-specific `vm_insert_page()` path inside `nvidia_mmap_helper()`:
-
-```
-#if defined(NVCPU_PPC64LE) && defined(NV_VM_INSERT_PAGE_PRESENT)
-    ...
-    NvU64 j;
-    NvU64 start, addr;
-    unsigned int pages;
-
-    pages = NV_VMA_SIZE(vma) >> PAGE_SHIFT;
-    start = vma->vm_start;
-    addr  = mmap_start;
-
-    vma->vm_flags |= VM_MIXEDMAP;
-
-    for (j = 0; j < pages; j++)
-    {
-        if (vm_insert_page(vma, start, NV_GET_PAGE_STRUCT(addr)) != 0)
-        {
-            return -EAGAIN;
-        }
-        start += PAGE_SIZE;
-        addr  += PAGE_SIZE;
-    }
-```
-
-This is a potentially relevant 32-bit page counter, but it is not structurally identical to the R470 function:
-
-- R470 uses `page_array` and `num_pages`.
-- R390 calculates successive page addresses from the continuous `mmap_start` value.
-- R390's `nv_alloc_mapping_context_t` does not contain the R470 page-array fields.
-- The R390 PPC64LE loop is a different implementation and must not automatically be treated as the vulnerable R470 path.
-
-### **Other R390 mapping paths already checked**
-
-#### **BAR/device mapping size validation**
-
-In `nvidia_mmap_helper()`, the BAR/device mapping path uses:
-
-```
-NvU64 mmap_start = mmap_context->mmap_start;
-NvU64 mmap_length = mmap_context->mmap_size;
-```
-
-and checks:
-
-```
-if (NV_VMA_SIZE(vma) != mmap_length)
-{
-    return -ENXIO;
-}
-```
-
-The mapping length is already represented by a 64-bit value.
-
-#### **Control-device mapping path**
-
-The control-device mapping path already uses a 64-bit page count:
-
-```
-NvU64 page_index;
-NvU64 pages;
-NvU64 mmap_size;
-
-mmap_size = NV_VMA_SIZE(vma);
-pages = mmap_size >> PAGE_SHIFT;
-
-if ((page_index + pages) > at->num_pages)
-{
-    return -ERANGE;
-}
-```
-
-This is a separate code path from the PPC64LE `vm_insert_page()` loop.
-
-#### **User-map access parameter types**
-
-R390's `nv_usermap_access_params_t` fields are 64-bit:
-
-```
-typedef struct nv_usermap_access_params_s
-{
-    NvU64 addr;
-    NvU64 size;
-    NvU64 mmap_start;
-    NvU64 mmap_size;
-    NvU64 access_start;
-    NvU64 access_size;
-    NvU64 remap_prot_extra;
-} nv_usermap_access_params_t;
-```
-
-The `nv_get_usermap_access_params()` implementation uses 64-bit mapping-size values.
-
-Its 4K isolation path defines:
-
-```
-#define NV_4K_PAGE_ISOLATION_MMAP_LEN(size) PAGE_SIZE
-```
-
-The resulting mapping size is stored in a 64-bit field.
-
-#### **Mapping context population**
-
-`nv_add_mapping_context_to_file()` copies the following values from the user-map access parameters into the mapping context:
-
-- `mmap_start`
-- `mmap_size`
-- `access_start`
-- `access_size`
-- `remap_prot_extra`
-
-The mapping request therefore carries 64-bit size/address fields through this part of the R390 kernel code.
-
-#### `nv_alloc_user_mapping()`
-
-The R390 `nv_alloc_user_mapping()` function accepts `pageIndex`, `pageOffset`, and `size`.
-
-The `size` parameter is not used as a direct upper bound for the page-count loop in the inspected implementation. The function calculates the physical address from the supplied page information.
-
-This still needs to be considered together with the caller and the mapping request validation. It is not, by itself, proof of a security issue.
-
-#### **Proprietary caller limitation**
-
-The public R390 source exposes the definition and header declaration of `nv_get_usermap_access_params()`, but the complete proprietary RM-side caller path is not available in the source tree.
-
-The complete origin and constraints of every mapping request therefore cannot yet be established from the public kernel source alone.
-
-### **Current technical assessment**
-
-The R470 source change from `unsigned int pages` to `NvU64 pages` is a credible candidate for CVE-2022-34670 because it prevents truncation of the virtual mapping page count.
-
-However, the R390 PPC64LE `vm_insert_page()` loop is structurally different and has not been proven to be the corresponding vulnerable execution path.
-
-Other R390 mapping paths already use 64-bit size and page-count values.
-
-Most importantly, NVIDIA lists R390.157 as the fixed release for this CVE. The investigation must therefore establish whether the fix is implemented elsewhere in the R390.157 source or whether the remaining PPC64LE counter is constrained by a different input contract.
-
-**No R390 patch is justified yet.**
-
-### **Current milestone status**
-
-| Item                              | Status                                                  |
-| --------------------------------- | ------------------------------------------------------- |
-| NVIDIA advisory checked           | Checked                                                 |
-| R470 source diff reviewed         | Reviewed; `nvidia_mmap_numa()` type widening identified |
-| R390 applicability                | Affected according to NVIDIA's R390 branch list         |
-| R390 fixed release                | 390.157 according to NVIDIA                             |
-| R390 mapping                      | Unclear; structurally different PPC64LE path identified |
-| Existing R390 fix verification    | In progress                                             |
-| Patch file                        | Not started                                             |
-| `mpatch -n` dry-run               | Not run                                                 |
-| PKGBUILD integration              | Not started                                             |
-| `series.resolved` integration     | Not started                                             |
-| Local package build               | Not run                                                 |
-| `src` → `patched` synchronization | Not done                                                |
-| Commit to `develop`               | Not done                                                |
-
-### **Next action**
-
-Continue investigating the R390 PPC64LE `vm_insert_page()` path.
-
-The immediate questions are:
-
-1. Where does the mapping size used by this loop originate?
-2. Which validation or upper bound constrains the mapping request before it reaches this code?
-3. Can the page count actually exceed the range of `unsigned int` on this path?
-4. Where is the CVE-2022-34670 fix represented in R390.157, given that NVIDIA lists this release as fixed?
-
-Do not change `unsigned int pages` to `NvU64` merely because R470 made that change. First establish the actual R390 input constraints and whether this loop is part of the affected execution path.
-
-Do not draft a patch until the R390 source-level evidence supports it.
+**Decision:** No additional patch will be created. The CVE is closed based on the vendor's fixed-version information, not on an independently identified source hunk.
 
 ## **7. Unresolved work item: CVE-2023-25515**
 
@@ -916,16 +653,10 @@ At the start of a new conversation:
 
 R470 → R390.
 
-**CVE-2022-34670 is the active work item.** The R470.141.03 → R470.161.03 comparison identified a change from `unsigned int pages` to `NvU64 pages` in `nvidia_mmap_numa()`.
+**CVE-2022-34670 is closed.** NVIDIA lists R390.157 as the fixed release. No additional backport was created; the exact source-level implementation remains unidentified.
 
-The R390.157 source has a structurally different PPC64LE `vm_insert_page()` path that still uses `unsigned int pages`. Other inspected R390 mapping paths already use 64-bit size and page-count values.
+CVE-2023-0185 is also closed: 10/10 successful local builds, source synchronization completed, commit `1aa61c7b313c7e1a7bd7eecbec39c2c3ed8beb4e`.
 
-NVIDIA lists R390.157 as the fixed release for CVE-2022-34670. The current task is therefore to identify and verify the corresponding existing R390.157 fix, and to establish whether the PPC64LE loop is actually related to the R470 change. **No patch has been drafted.**
+CVE-2023-25515 and CVE-2023-25516 remain unresolved. Their previous deferral decisions were withdrawn.
 
-CVE-2022-42264 is a separate issue and is not included in NVIDIA's R390 Linux branch CVE list in the November 2022 bulletin.
-
-CVE-2023-0185 is closed: 10/10 successful local builds, source synchronization completed, commit `1aa61c7b313c7e1a7bd7eecbec39c2c3ed8beb4e`.
-
-CVE-2023-25515 and CVE-2023-25516 remain unresolved. Their previous deferral decisions were withdrawn because the individual R390 code paths had not been adequately investigated.
-
-CVE-2023-31022 and the 2024 CVE group remain preliminary or unreviewed and are later in the queue.
+CVE-2023-31022 and the 2024 CVE group remain preliminary or unreviewed.
