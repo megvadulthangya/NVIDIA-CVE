@@ -848,7 +848,7 @@ Do not duplicate the `nvos_create_alloc()` patch or treat this candidate-path mi
 
 ## **15. Unresolved work item: CVE-2023-25515**
 
-**Status: UNRESOLVED — the R390 NVKMS PRIME callback path was checked; no direct R390 counterpart for the reviewed R470 hunk was found. The CVE-to-hunk mapping remains unconfirmed.**
+**Status: UNRESOLVED — Debian tracks legacy-390xx 390.157-17 as vulnerable/unfixed, supporting R390 applicability; the exact R390 code path and CVE-to-hunk mapping remain unresolved.**
 
 **R470 transition:** 470.182.03 → 470.199.02\
 **R470 diff:** `470CVE/CVE-Diffs/cve-2023-25515-25516-r470.diff`\
@@ -857,7 +857,13 @@ Do not duplicate the `nvos_create_alloc()` patch or treat this candidate-path mi
 
 CVE-2023-25515 affects the NVIDIA GPU Display Driver for Windows and Linux.
 
-NVIDIA describes the issue as unexpected untrusted data being parsed (CWE-822). The June 2023 bulletin lists R470 Linux among the affected branches and 470.199.02 as the fixed R470 version.
+NVIDIA describes the issue as unexpected untrusted data being parsed (CWE-822). Its June 2023 Linux branch table lists R535, R525, R470, and R450, but does not name R390. The bulletin cautions that earlier software branch releases may also be affected.
+
+The Debian Security Tracker lists `nvidia-graphics-drivers-legacy-390xx` version `390.157-17` as **vulnerable** and records the unstable source package as **unfixed**. Debian bug [#1039680](https://bugs.debian.org/1039680) tracks CVE-2023-25515 and CVE-2023-25516 against the legacy-390xx package; it records the issue as found in version `390.48-4` and carries the `security`, `upstream`, and `wontfix` tags.
+
+This is downstream package-status evidence supporting R390 applicability. It does not identify the defective R390 function, establish a CVE-to-hunk mapping, or prove that the visible R470 NVKMS PRIME hunk is the fix.
+
+**References:** [NVIDIA June 2023 bulletin](https://nvidia.custhelp.com/app/answers/detail/a_id/5468) · [Debian Security Tracker](https://security-tracker.debian.org/tracker/CVE-2023-25515) · [Debian bug #1039680](https://bugs.debian.org/1039680)
 
 ### **Preliminary source review**
 
@@ -917,7 +923,7 @@ Treat the missing explicit compat handler and the unverified 32-bit ABI as a sep
 
 A previous `DEFERRED` classification was premature and is withdrawn.
 
-The R470 text diff and the corresponding R390 NVKMS PRIME callback path have now been inspected. The reviewed R470 `NULL` → `ERR_PTR(-ENOMEM)` change has no direct R390 NVKMS counterpart. The separate R390 user-memory GEM import path was also inspected: it pins userspace pages through GUP, and no direct unchecked userspace-pointer dereference was identified in the reviewed functions. The DRM file-operations structure has no explicit `.compat_ioctl`, and the 32-bit ioctl ABI remains a separate, untested compatibility question. No visible C/header hunk has been confirmed as the CVE-2023-25515 fix, and the complete R390 vulnerability status remains unresolved.
+The R470 text diff and the corresponding R390 NVKMS PRIME callback path have now been inspected. The reviewed R470 `NULL` → `ERR_PTR(-ENOMEM)` change has no direct R390 NVKMS counterpart. The separate R390 user-memory GEM import path was also inspected: it pins userspace pages through GUP, and no direct unchecked userspace-pointer dereference was identified in the reviewed functions. The DRM file-operations structure has no explicit `.compat_ioctl`, and the 32-bit ioctl ABI remains a separate, untested compatibility question. NVIDIA's branch table omits R390 but warns that earlier branches may also be affected; Debian tracks legacy-390xx 390.157-17 as vulnerable/unfixed. This supports R390 package applicability, but no visible C/header hunk has been confirmed as the CVE-2023-25515 fix, and the exact vulnerable R390 code path remains unidentified.
 
 This CVE is neither marked fixed nor finally deferred.
 
@@ -931,7 +937,9 @@ This CVE is neither marked fixed nor finally deferred.
 | R390 NVKMS PRIME path                    | Checked; no corresponding NVKMS callback  |
 | R390 user-memory import path              | Checked; GUP pinning; no direct unchecked pointer dereference identified |
 | DRM ioctl / compat path                   | Checked; no explicit compat handler; 32-bit ABI remains untested       |
-| CVE-to-hunk / overall R390 applicability | Unresolved                                |
+| R390 applicability                       | Affected according to Debian package tracking; NVIDIA table omits R390 but warns earlier branches may also be affected |
+| R390 code-path / CVE-to-hunk mapping     | Unresolved; no affected function or source fix identified     |
+| Existing R390 fix verification           | Not found; Debian lists legacy-390xx 390.157-17 as vulnerable/unfixed |
 | Patch file                               | Not started                               |
 | `mpatch -n` dry-run                      | Not run                                   |
 | PKGBUILD / `series.resolved` integration | Not started                               |
@@ -1179,7 +1187,7 @@ CVE-2023-0190 is deferred for the current R470 → R390 source-level backport pr
 
 CVE-2023-0191 is deferred for an independent CVE-specific backport. The R390 `nvos_create_alloc()` page-table count/size mismatch is a strong candidate for the advisory's out-of-bounds-access class; the 64-bit multiplication and narrowing guards are already present in the completed CVE-2023-0185 backport. NVIDIA does not map CVE-2023-0191 directly to this function, so the CVE remains unresolved in R390.
 
-CVE-2023-25515 remains unresolved. The R390 NVKMS PRIME path was checked: the NVKMS GEM ops register no `prime_get_sg_table` callback, so the R470 `__nv_drm_gem_nvkms_memory_prime_get_sg_table()` change has no direct R390 NVKMS counterpart. The generic dispatcher returns `ERR_PTR(-ENOTSUPP)` when the callback is absent. R390's separate user-memory GEM import path was also inspected: the ioctl is registered with `DRM_RENDER_ALLOW | DRM_UNLOCKED`, the handler pins userspace pages through `NV_GET_USER_PAGES`, and the reviewed functions did not reveal a direct unchecked userspace-pointer dereference. `nv_drm_calloc()` checks multiplication overflow; the `int pages_pinned` and `unsigned long`-to-`unsigned int` page-count conversions remain separate type-width questions, not established CVE findings. The driver's `nv_drm_fops` has `.unlocked_ioctl = drm_ioctl` but no explicit `.compat_ioctl`; the `DRM_IOWR` command encodes the structure size, and 32-bit ABI layout/compat execution has not been tested. Record this as a separate compatibility question, not as evidence for CWE-822. None of these findings establishes that R390 is unaffected or identifies the CVE fix. CVE-2023-25516 remains unresolved. The previous deferral decisions for both CVEs remain withdrawn.
+CVE-2023-25515 remains unresolved. The R390 NVKMS PRIME path was checked: the NVKMS GEM ops register no `prime_get_sg_table` callback, so the R470 `__nv_drm_gem_nvkms_memory_prime_get_sg_table()` change has no direct R390 NVKMS counterpart. The generic dispatcher returns `ERR_PTR(-ENOTSUPP)` when the callback is absent. R390's separate user-memory GEM import path was also inspected: the ioctl is registered with `DRM_RENDER_ALLOW | DRM_UNLOCKED`, the handler pins userspace pages through `NV_GET_USER_PAGES`, and the reviewed functions did not reveal a direct unchecked userspace-pointer dereference. `nv_drm_calloc()` checks multiplication overflow; the `int pages_pinned` and `unsigned long`-to-`unsigned int` page-count conversions remain separate type-width questions, not established CVE findings. The driver's `nv_drm_fops` has `.unlocked_ioctl = drm_ioctl` but no explicit `.compat_ioctl`; the `DRM_IOWR` command encodes the structure size, and 32-bit ABI layout/compat execution has not been tested. Record this as a separate compatibility question, not as evidence for CWE-822. NVIDIA's June 2023 Linux branch table omits R390 but warns that earlier branches may also be affected. Debian Security Tracker lists legacy-390xx 390.157-17 as vulnerable/unfixed, and Debian bug #1039680 tracks these CVEs against the legacy-390xx package with `wontfix` status. This supports R390 package applicability but does not identify the vulnerable function or the vendor fix. The exact R390 code path and CVE-to-hunk mapping remain unresolved. CVE-2023-25516 remains unresolved. The previous deferral decisions for both CVEs remain withdrawn.
 
 CVE-2023-31022 and the 2024 CVE group remain preliminary or unreviewed.
 
