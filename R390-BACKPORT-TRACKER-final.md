@@ -886,11 +886,38 @@ Therefore, the R470 change in `__nv_drm_gem_nvkms_memory_prime_get_sg_table()` h
 
 This finding excludes only a direct backport of that specific NVKMS callback change. It does not establish that R390 is unaffected by CVE-2023-25515, and it does not prove that the hunk is the CVE fix.
 
+### **R390 userspace-memory GEM import path check**
+
+The separate user-memory path was inspected to determine whether it provides an analogous untrusted-pointer path:
+
+- `NVIDIA_GEM_IMPORT_USERSPACE_MEMORY` is registered to `nv_drm_gem_import_userspace_memory_ioctl()` with `DRM_RENDER_ALLOW | DRM_UNLOCKED`.
+- Its UAPI structure contains `uint64_t size`, `uint64_t address`, and `uint32_t handle`. The ioctl uses `DRM_IOWR(..., struct ...)`, which encodes the structure size in the ioctl command.
+- The handler requires a page-aligned size, calculates `pages_count`, and calls `nv_drm_lock_user_pages()` to pin the userspace pages.
+- `nv_drm_lock_user_pages()` uses `NV_GET_USER_PAGES`; negative and short pin results are rejected, and partially pinned pages are released. `nv_drm_calloc()` checks allocation-size multiplication overflow.
+- The user-memory GEM PRIME callback passes the pinned pages to `nv_drm_prime_pages_to_sg()`. This is separate from the NVKMS PRIME callback.
+
+The inspected NVIDIA code passes the userspace address to GUP rather than directly dereferencing it. This reviewed path therefore does not, by itself, demonstrate the CWE-822 condition described by the advisory.
+
+Two type-width details were observed but are not CVE findings:
+
+- `pages_pinned` is stored in `int`, while the GUP API return type may be wider, depending on the kernel API.
+- `pages_count` is `unsigned long` but is passed to `nv_drm_prime_pages_to_sg()`, whose `nr_pages` parameter is `unsigned int`.
+
+These are separate range/type-width questions. No exploitability or CVE relationship has been established from the current inspection.
+
+### **R390 DRM ioctl compatibility check**
+
+The userspace-memory ioctl is registered in `nv_drm_ioctls[]`. The driver's `nv_drm_fops` specifies `.unlocked_ioctl = drm_ioctl` but has no `.compat_ioctl`; the scoped search also found no `compat_ioctl` implementation in `nvidia-drm/`.
+
+The UAPI command uses `DRM_IOWR` with the userspace-memory structure. Since `DRM_IOWR` encodes `sizeof(struct)`, the fixed-width fields alone do not establish identical 32-bit and 64-bit ioctl command/layout behavior. No 32-bit layout or compat execution test has been performed.
+
+Treat the missing explicit compat handler and the unverified 32-bit ABI as a separate compatibility question. This observation does not demonstrate CWE-822 and must not be attributed to CVE-2023-25515.
+
 ### **Current assessment**
 
 A previous `DEFERRED` classification was premature and is withdrawn.
 
-The R470 text diff and the corresponding R390 NVKMS PRIME callback path have now been inspected. The reviewed R470 `NULL` → `ERR_PTR(-ENOMEM)` change has no direct R390 NVKMS counterpart. No other visible C/header hunk has been confirmed as the CVE-2023-25515 fix, and the complete R390 vulnerability status remains unresolved.
+The R470 text diff and the corresponding R390 NVKMS PRIME callback path have now been inspected. The reviewed R470 `NULL` → `ERR_PTR(-ENOMEM)` change has no direct R390 NVKMS counterpart. The separate R390 user-memory GEM import path was also inspected: it pins userspace pages through GUP, and no direct unchecked userspace-pointer dereference was identified in the reviewed functions. The DRM file-operations structure has no explicit `.compat_ioctl`, and the 32-bit ioctl ABI remains a separate, untested compatibility question. No visible C/header hunk has been confirmed as the CVE-2023-25515 fix, and the complete R390 vulnerability status remains unresolved.
 
 This CVE is neither marked fixed nor finally deferred.
 
@@ -902,6 +929,8 @@ This CVE is neither marked fixed nor finally deferred.
 | R470 textual source diff                 | Preliminary review performed              |
 | Source-level suitability                 | Unresolved                                |
 | R390 NVKMS PRIME path                    | Checked; no corresponding NVKMS callback  |
+| R390 user-memory import path              | Checked; GUP pinning; no direct unchecked pointer dereference identified |
+| DRM ioctl / compat path                   | Checked; no explicit compat handler; 32-bit ABI remains untested       |
 | CVE-to-hunk / overall R390 applicability | Unresolved                                |
 | Patch file                               | Not started                               |
 | `mpatch -n` dry-run                      | Not run                                   |
@@ -1150,7 +1179,7 @@ CVE-2023-0190 is deferred for the current R470 → R390 source-level backport pr
 
 CVE-2023-0191 is deferred for an independent CVE-specific backport. The R390 `nvos_create_alloc()` page-table count/size mismatch is a strong candidate for the advisory's out-of-bounds-access class; the 64-bit multiplication and narrowing guards are already present in the completed CVE-2023-0185 backport. NVIDIA does not map CVE-2023-0191 directly to this function, so the CVE remains unresolved in R390.
 
-CVE-2023-25515 remains unresolved. The R390 NVKMS PRIME path was checked: the NVKMS GEM ops register no `prime_get_sg_table` callback, so the R470 `__nv_drm_gem_nvkms_memory_prime_get_sg_table()` change has no direct R390 NVKMS counterpart. The generic dispatcher returns `ERR_PTR(-ENOTSUPP)` when the callback is absent. R390 also has a separate user-memory PRIME callback, which is not the NVKMS path. This rules out a direct backport of that hunk only; it does not establish R390 non-affected status or identify the CVE fix. CVE-2023-25516 remains unresolved. The previous deferral decisions for both CVEs remain withdrawn.
+CVE-2023-25515 remains unresolved. The R390 NVKMS PRIME path was checked: the NVKMS GEM ops register no `prime_get_sg_table` callback, so the R470 `__nv_drm_gem_nvkms_memory_prime_get_sg_table()` change has no direct R390 NVKMS counterpart. The generic dispatcher returns `ERR_PTR(-ENOTSUPP)` when the callback is absent. R390's separate user-memory GEM import path was also inspected: the ioctl is registered with `DRM_RENDER_ALLOW | DRM_UNLOCKED`, the handler pins userspace pages through `NV_GET_USER_PAGES`, and the reviewed functions did not reveal a direct unchecked userspace-pointer dereference. `nv_drm_calloc()` checks multiplication overflow; the `int pages_pinned` and `unsigned long`-to-`unsigned int` page-count conversions remain separate type-width questions, not established CVE findings. The driver's `nv_drm_fops` has `.unlocked_ioctl = drm_ioctl` but no explicit `.compat_ioctl`; the `DRM_IOWR` command encodes the structure size, and 32-bit ABI layout/compat execution has not been tested. Record this as a separate compatibility question, not as evidence for CWE-822. None of these findings establishes that R390 is unaffected or identifies the CVE fix. CVE-2023-25516 remains unresolved. The previous deferral decisions for both CVEs remain withdrawn.
 
 CVE-2023-31022 and the 2024 CVE group remain preliminary or unreviewed.
 
