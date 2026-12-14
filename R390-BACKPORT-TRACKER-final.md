@@ -3,7 +3,7 @@
 **Last updated:** 2026-12-14  
 **Target source:** NVIDIA Linux proprietary driver R390.157  
 **Current phase:** R470 → R390  
-**Current active CVE:** CVE-2023-0190 — advisory review
+**Current active CVE:** CVE-2023-0191 — advisory review
 **Previously deferred, now unresolved:** CVE-2023-25515, CVE-2023-25516  
 **Overall status:** In progress
 
@@ -61,6 +61,7 @@ The following distinction is important:
 - **CVE-2023-0184:** investigated; deferred for the current source-level backport project because the reviewed R470 transition contains no mapped NVKMS source fix and the relevant nvKmsIoctl() implementation is not present in the inspected open-source C/header files. R390 vulnerability status remains unresolved.
 - **CVE-2023-0187:** investigated; deferred for the current source-level backport project because no CVE-specific R470 C/header fix was identified and the reviewed NVKMS path reaches the opaque nvKmsIoctl() implementation. Other inventoried ioctl entry points were not exhaustively audited. R390 vulnerability status remains unresolved.
 - **CVE-2023-0188:** investigated; deferred for the current source-level backport project because no CVE-specific R470 C/header fix was identified. Debian lists the R390 legacy-390xx 390.157-17 package as vulnerable. A separate possible EDID-buffer overread in R390's DRM connector code was identified, but the same return-copy sequence is present in R470.161.03 and R470.182.03 and has not been mapped to this CVE. R390 vulnerability status remains unresolved.
+- **CVE-2023-0190:** investigated; deferred for the current source-level backport project because the reviewed R470 transition contains no verifiable CVE-specific C/header fix. R390's ACPI remove callback dereferences `device->driver_data` without a NULL check, but the inspected add/remove lifecycle did not establish a reachable NULL dereference; a separate notifier install/uninstall cleanup asymmetry was retained as an unrelated review candidate. NVIDIA does not list R390 in the March 2023 Linux branch table, while Debian lists legacy-390xx 390.157-17 as vulnerable. R390 vulnerability status remains unresolved.
 - **CVE-2023-25515 and CVE-2023-25516:** previous deferral decisions withdrawn; both remain unresolved.
 - Other CVEs with only preliminary diff screening remain unresolved or not yet individually reviewed.
 
@@ -188,7 +189,7 @@ CVE identifiers in filenames are labels, not proof of product/OS applicability. 
 | 470.103.01 → 470.129.06 | `cve-2022-28181-28192-r470.diff` | CVE-2022-28181, CVE-2022-28192              | Not started                                                                     |
 | 470.129.06 → 470.141.03 | `cve-2022-31607-31615-r470.diff` | CVE-2022-31607, CVE-2022-31615              | Not started                                                                     |
 | 470.141.03 → 470.161.03 | `cve-2022-34670-42264-r470.diff` | CVE-2022-34670, CVE-2022-42264 | CVE-2022-34670 closed: upstream fixed in R390.157; no additional backport. Exact source mapping unresolved. CVE-2022-42264 is not listed for R390 Linux |
-| 470.161.03 → 470.182.03 | `cve-2023-0180-0199-r470.diff` | March 2023 CVE group | CVE-2023-0185 backport closed; CVE-2023-0180, CVE-2023-0184, CVE-2023-0187, and CVE-2023-0188 investigated and deferred; CVE-2023-0189 and CVE-2023-0198 deferred; remaining CVEs not individually reviewed |
+| 470.161.03 → 470.182.03 | `cve-2023-0180-0199-r470.diff` | March 2023 CVE group | CVE-2023-0185 backport closed; CVE-2023-0180, CVE-2023-0184, CVE-2023-0187, CVE-2023-0188, and CVE-2023-0190 investigated and deferred; CVE-2023-0189 and CVE-2023-0198 deferred; remaining CVEs not individually reviewed |
 | 470.182.03 → 470.199.02 | `cve-2023-25515-25516-r470.diff` | CVE-2023-25515, CVE-2023-25516              | Preliminary source screening only; both unresolved; previous deferral withdrawn |
 | 470.199.02 → 470.223.02 | `cve-2023-31022-r470.diff`       | CVE-2023-31022                              | Preliminary source triage only; unresolved; not currently active                |
 | 470.223.02 → 470.239.06 | `cve-2024-0074-42265-r470.diff`  | CVE-2024-0074, CVE-2022-42265               | Preliminary source triage only; both unresolved                                 |
@@ -246,7 +247,7 @@ The March 30, 2023 NVIDIA GPU Display Driver bulletin lists the following CVEs f
 
 The filename `cve-2023-0180-0199-r470.diff` is a range-style label; it does not mean every CVE number in that interval affects R470 Linux.
 
-Only CVE-2023-0185 has a completed backport documented in this tracker. CVE-2023-0180, CVE-2023-0184, CVE-2023-0187, CVE-2023-0188, CVE-2023-0189, and CVE-2023-0198 have been investigated and deferred as source-level backports; their R390 vulnerability status remains unresolved where stated in their individual sections. The other CVEs must be reviewed individually.
+Only CVE-2023-0185 has a completed backport documented in this tracker. CVE-2023-0180, CVE-2023-0184, CVE-2023-0187, CVE-2023-0188, CVE-2023-0189, CVE-2023-0190, and CVE-2023-0198 have been investigated and deferred as source-level backports; their R390 vulnerability status remains unresolved where stated in their individual sections. The other CVEs must be reviewed individually.
 
 Official bulletin:
 
@@ -717,7 +718,72 @@ CVE-2023-0188 is deferred for the current R470 → R390 source-level backport pr
 | `src` → `patched` synchronization | Not applicable |
 | Commit to `develop` | Not applicable |
 
-## **13. Unresolved work item: CVE-2023-25515**
+## **13. Investigated work item: CVE-2023-0190**
+
+**Status: DEFERRED — no verifiable CVE-specific source-level R390 backport candidate identified in the reviewed R470 transition or inspected R390 ACPI paths. Debian lists the R390 legacy-390xx package as vulnerable; the exact vulnerable implementation and CVE-to-hunk mapping remain unresolved.**
+
+**R470 transition:** 470.161.03 → 470.182.03\
+**R470 diff:** `470CVE/CVE-Diffs/cve-2023-0180-0199-r470.diff`\
+**Official bulletin:** [NVIDIA March 2023 bulletin](https://nvidia.custhelp.com/app/answers/detail/a_id/5452)\
+**Debian security tracker:** [CVE-2023-0190](https://security-tracker.debian.org/tracker/CVE-2023-0190)\
+**Fixed R470 version:** 470.182.03
+
+### **Advisory and applicability**
+
+NVIDIA describes CVE-2023-0190 as a NULL pointer dereference in the kernel-mode layer of the Linux GPU Display Driver, potentially leading to denial of service. The bulletin classifies the issue as CWE-476 with a CVSS 3.1 base score of 5.5 (AV:L/AC:L/PR:L/UI:N/S:U/C:N/I:N/A:H). The March 30, 2023 Linux branch table lists CVE-2023-0190 for R470 and R450; it does not list R390. The R470 fixed version is 470.182.03. The absence of R390 from the branch table does not by itself establish that R390.157 is unaffected.
+
+The Debian Security Tracker currently lists `nvidia-graphics-drivers-legacy-390xx` version `390.157-17` as vulnerable and the source package as unfixed. `390.157-17` is a Debian package version, not a separate NVIDIA upstream driver release. This is evidence of Debian's R390 vulnerability assessment, but it does not identify the defective function or the vendor's fix implementation.
+
+### **R470 source review**
+
+The 470.161.03 → 470.182.03 textual diff was reviewed across its visible C/header changes. No hunk was identified as a CVE-2023-0190-specific NULL pointer dereference fix:
+
+- `nvidia/nv-acpi.c`: the remove callback prototypes, registration, and return handling were adjusted for Linux ACPI API differences. The hunk does not add a NULL check or change `device->driver_data` handling.
+- `nvidia/nv.c`: `nvos_create_alloc()` changes the page-count parameter width and adds multiplication-overflow and narrowing checks. This change was already investigated and backported under CVE-2023-0185; it is not reassigned to CVE-2023-0190.
+- `nvidia/os-interface.c`: `os_get_screen_info()` gains a fallback to `screen_info` when no registered framebuffer provides the required data, including the `SYSFB_SIMPLEFB` case. This is framebuffer/kernel compatibility handling, not an identified NULL-dereference fix.
+- `nvidia-drm/nvidia-drm-connector.c`: the `override_edid` handling is adapted for differing DRM APIs; no CVE-specific NULL fix was identified.
+- `nvidia-drm/nvidia-drm-drv.c`: the code stops explicitly setting the currently unused `dev->mode_config.fb_base` field to zero.
+- `nvidia-drm/nvidia-drm-modeset.c`: `put_user()` is replaced with `copy_to_user()` for the syncpoint file-descriptor result. This is a user-copy/error-return change, not an identified NULL pointer fix; the different return conventions were not treated as a CVE mapping.
+- The remaining conftest/Kbuild changes are build or API-compatibility changes.
+
+The transition also changes opaque `.o_binary` objects. Their contents are outside this source-level backport project's scope and are not used to infer a CVE-to-function mapping. A limited one-function `rm_acpi_notify()` disassembly comparison was briefly performed during this investigation, but it did not establish a CVE-specific fix and is not treated as security evidence. No further binary disassembly or reverse engineering is planned.
+
+### **R390 source investigation**
+
+The R390 ACPI path was examined as a possible source-level route for the reported kernel-mode NULL dereference. In `nvidia/nv.c`, `nv_acpi_init()` is called when the device's usage count transitions from zero on the first open, and `nv_acpi_uninit()` is called when the count returns to zero on the last close. The uninitialization path unregisters the ACPI driver before the subsequent RM client cleanup.
+
+In `nvidia/nv-acpi.c`, `nv_acpi_add()` allocates the stack and `nv_acpi_t` object before assigning `device->driver_data`. If either allocation fails, it returns an error before assigning that field. After assigning `device->driver_data`, the function logs failures from `_DOS` evaluation or notification-handler installation but still returns success. Thus, the inspected add path does not show a post-assignment error return that would leave a successfully bound device with an intentionally cleared `driver_data` pointer.
+
+`nv_acpi_remove()` obtains `pNvAcpiObject` from `device->driver_data` and dereferences it without a NULL check. This is an unchecked pointer use in the visible code, but the inspected normal add/remove lifecycle does not establish a path that invokes the remove callback with a NULL `driver_data`. The missing check alone is therefore not sufficient to attribute this code to CVE-2023-0190.
+
+A separate notifier path was also inspected. `nv_install_notifier()` allocates an `nv_acpi_t` context and passes it as the notification handler's data argument, but does not assign that context to `device->driver_data`. `nv_uninstall_notifier()` instead retrieves its object from `device->driver_data`. This is an apparent install/uninstall bookkeeping asymmetry that may prevent the separately allocated notifier context from being removed and freed through that helper, depending on the device state. It is retained as a separate ACPI cleanup/lifetime review candidate, not as a demonstrated NULL dereference or a CVE-2023-0190 fix.
+
+The visible C/header search did not identify call sites for `nv_acpi_methods_init()` and `nv_acpi_methods_uninit()`. Their exact invocation order relative to `nv_acpi_uninit()` therefore remains unverified from the inspected open-source source. No claim is made that the notifier asymmetry reaches `nv_acpi_remove()` or triggers the reported CVE.
+
+### **Decision and limitations**
+
+No CVE-specific patch was created. The reviewed R470 transition contains no verifiable visible C/header fix that can be mapped to the inspected R390 ACPI path. The unchecked `device->driver_data` dereference in `nv_acpi_remove()` was examined, but a reachable NULL state was not established through the normal add/remove sequence. The separate notifier install/uninstall asymmetry remains an independent cleanup concern. NVIDIA does not list R390 in the March 2023 Linux branch table, while Debian lists the R390 legacy-390xx package as vulnerable. The exact vulnerable kernel-mode handler and vendor fix remain unidentified.
+
+CVE-2023-0190 is deferred for the current R470 → R390 source-level backport project only. This does not establish that R390 is unaffected or fixed. No patch should be created from the ACPI observations without additional evidence connecting them to the CVE. The opaque binary changes are not reverse-engineered as part of this project.
+
+### **Milestone status**
+
+| Item | Status |
+|---|---|
+| NVIDIA advisory checked | Checked |
+| R470 textual source diff | Reviewed; no verifiable CVE-2023-0190-specific visible C/header hunk identified |
+| Source-level suitability | No verifiable CVE-specific backport candidate identified |
+| R390 applicability | NVIDIA does not list R390 in the March 2023 Linux branch table; Debian lists legacy-390xx 390.157-17 as vulnerable |
+| R390 mapping | ACPI add/remove path inspected; unchecked `driver_data` dereference found but no reachable NULL state established; notifier cleanup asymmetry retained separately |
+| Existing R390 fix verification | Not established |
+| Patch file | Not applicable; no justified CVE-specific source patch identified |
+| `mpatch -n` dry-run | Not applicable |
+| PKGBUILD / `series.resolved` integration | Not applicable |
+| Local package build | Not applicable |
+| `src` → `patched` synchronization | Not applicable |
+| Commit to `develop` | Not applicable |
+
+## **14. Unresolved work item: CVE-2023-25515**
 
 **Status: UNRESOLVED — preliminary R470 source screening performed; no completed R390 code-path investigation.**
 
@@ -771,7 +837,7 @@ This CVE is neither marked fixed nor finally deferred.
 
 Do not mark this CVE as fixed or deferred based on the preliminary review.
 
-## **14. Unresolved work item: CVE-2023-25516**
+## **15. Unresolved work item: CVE-2023-25516**
 
 **Status: UNRESOLVED — preliminary R470 source screening performed; no completed R390 code-path investigation.**
 
@@ -827,7 +893,7 @@ This CVE is neither marked fixed nor finally deferred.
 
 Do not mark this CVE as fixed or deferred based on the preliminary review.
 
-## **15. Unresolved work item: CVE-2023-31022**
+## **16. Unresolved work item: CVE-2023-31022**
 
 **Status: UNRESOLVED — initial R470 source triage only; no confirmed security hunk or R390 mapping.**
 
@@ -882,7 +948,7 @@ Do not mark this CVE as fixed or deferred.
 | `src` → `patched` synchronization | Not done                                  |
 | Commit to `develop`               | Not done                                  |
 
-## **16. Separate issue: CVE-2022-42264**
+## **17. Separate issue: CVE-2022-42264**
 
 **Status: OUTSIDE THE CURRENT R390 BACKPORT QUEUE — not listed in NVIDIA's R390 Linux branch CVE list in the November 2022 bulletin.**
 
@@ -911,7 +977,7 @@ CVE-2022-42264 and CVE-2022-34670 are separate vulnerabilities with different ad
 
 No R390 patch is planned for CVE-2022-42264 under the current scope.
 
-## **17. Preliminary work queue: 2024 release transition**
+## **18. Preliminary work queue: 2024 release transition**
 
 ### **470.223.02 → 470.239.06**
 
@@ -954,7 +1020,7 @@ Neither CVE is marked fixed or deferred.
 
 Do not investigate proprietary binary objects or generate bulk symbol/disassembly reports.
 
-## **18. Later work queue: 2024 release transition**
+## **19. Later work queue: 2024 release transition**
 
 ### **470.239.06 → 470.256.02**
 
@@ -969,7 +1035,7 @@ No individual source-level investigation is recorded here yet.
 
 Do not infer CVE-to-hunk mappings from the filename. Confirm each issue against the official NVIDIA advisory and review each CVE separately when it reaches the active position in the queue.
 
-## **19. New-conversation handoff instructions**
+## **20. New-conversation handoff instructions**
 
 At the start of a new conversation:
 
@@ -1005,8 +1071,10 @@ CVE-2023-0187 is deferred for the current source-level backport project. The R47
 
 CVE-2023-0188 is deferred for the current source-level backport project. Debian lists the R390 legacy-390xx 390.157-17 package as vulnerable. The R390 DRM connector contains a possible EDID source overread if KMS returns a `bufferSize` greater than the fixed 2048-byte buffer, but the same return-copy sequence is present in R470.161.03 and R470.182.03 and is not mapped to this CVE. The KMS producer and CVE relationship remain unverified. Keep this EDID boundary-check concern as a separate hardening candidate. No CVE-specific patch was created; R390 vulnerability status and exact fix remain unresolved.
 
+CVE-2023-0190 is deferred for the current R470 → R390 source-level backport project. The NVIDIA March 2023 Linux branch table lists R470 and R450, not R390; Debian lists `nvidia-graphics-drivers-legacy-390xx` 390.157-17 as vulnerable/unfixed. The R470.161.03 → R470.182.03 visible C/header diff contains no verified CVE-specific NULL-dereference fix. The R390 ACPI `nv_acpi_remove()` callback dereferences `device->driver_data` without a NULL check, but the inspected successful `nv_acpi_add()` path assigns it before returning success and no reachable NULL state was established. The separate `nv_install_notifier()` / `nv_uninstall_notifier()` bookkeeping asymmetry is retained as an independent cleanup candidate, not attributed to this CVE. No CVE-specific patch was created; R390 vulnerability status and exact fix remain unresolved.
+
 CVE-2023-25515 and CVE-2023-25516 remain unresolved. Their previous deferral decisions were withdrawn.
 
 CVE-2023-31022 and the 2024 CVE group remain preliminary or unreviewed.
 
-**Next active item:** CVE-2023-0190 — review the NVIDIA advisory, then inspect the corresponding R470 source changes before mapping any candidate to R390.
+**Next active item:** CVE-2023-0191 — review the NVIDIA advisory, then inspect the corresponding R470 source changes before mapping any candidate to R390.
