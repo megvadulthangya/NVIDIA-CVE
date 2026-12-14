@@ -3,8 +3,8 @@
 **Last updated:** 2026-12-14  
 **Target source:** NVIDIA Linux proprietary driver R390.157  
 **Current phase:** R470 → R390  
-**Current active CVE:** CVE-2023-25515 — R390 code-path investigation
-**Previously deferred, now unresolved:** CVE-2023-25515, CVE-2023-25516  
+**Current active CVE:** CVE-2023-25516 — R390 code-path investigation
+**Previously deferred, now unresolved:** CVE-2023-25516  
 **Overall status:** In progress
 
 This is the single source of truth for project scope, workflow, findings, and handoff status. Do not maintain a separate workflow-update document.
@@ -63,7 +63,8 @@ The following distinction is important:
 - **CVE-2023-0188:** investigated; deferred for the current source-level backport project because no CVE-specific R470 C/header fix was identified. Debian lists the R390 legacy-390xx 390.157-17 package as vulnerable. A separate possible EDID-buffer overread in R390's DRM connector code was identified, but the same return-copy sequence is present in R470.161.03 and R470.182.03 and has not been mapped to this CVE. R390 vulnerability status remains unresolved.
 - **CVE-2023-0190:** investigated; deferred for the current source-level backport project because the reviewed R470 transition contains no verifiable CVE-specific C/header fix. R390's ACPI remove callback dereferences `device->driver_data` without a NULL check, but the inspected add/remove lifecycle did not establish a reachable NULL dereference; a separate notifier install/uninstall cleanup asymmetry was retained as an unrelated review candidate. NVIDIA does not list R390 in the March 2023 Linux branch table, while Debian lists legacy-390xx 390.157-17 as vulnerable. R390 vulnerability status remains unresolved.
 - **CVE-2023-0191:** investigated; deferred for an independent CVE-specific patch. The R390 `nvos_create_alloc()` page-table count/size mismatch is a strong candidate for the advisory's out-of-bounds-access class, and the relevant guards are already present in the completed CVE-2023-0185 backport. NVIDIA does not publish a direct function-to-CVE mapping; R390 vulnerability status remains unresolved.
-- **CVE-2023-25515 and CVE-2023-25516:** previous deferral decisions withdrawn; both remain unresolved.
+- **CVE-2023-25515:** deferred as a source-level backport after the bounded visible-source investigation in section 23. R390 vulnerability status remains unresolved.
+- **CVE-2023-25516:** previous deferral decision withdrawn; remains unresolved and is the next active item.
 - Other CVEs with only preliminary diff screening remain unresolved or not yet individually reviewed.
 
 Do not turn preliminary observations into final security conclusions.
@@ -106,6 +107,12 @@ An issue may be **deferred** when the investigation establishes that no suitable
 Deferral is a triage outcome only, not a security fix.
 
 A dry-run is a context/fit check, not an application or build test. Do not infer completion of a later step from an earlier one.
+
+### Bounded investigation rule
+
+After the advisory and relevant R470 textual diff have been screened, limit each CVE to **three targeted source-inspection rounds**. Stop earlier when two consecutive rounds produce no credible candidate or lead only to an opaque proprietary implementation. Do not expand into unrelated subsystems merely to exhaustively inventory them.
+
+At the limit, record the paths actually inspected, the negative findings, and the unresolved boundary. If no source-level candidate is supported, defer only the source-level backport, keep vulnerability applicability unresolved unless authoritative evidence settles it, and move to the next CVE. Every investigation block must end with either a concrete candidate and patch plan or a documented no-go decision.
 
 ---
 
@@ -1191,7 +1198,9 @@ CVE-2023-25515 remains unresolved. The R390 NVKMS PRIME path was checked: the NV
 
 CVE-2023-31022 and the 2024 CVE group remain preliminary or unreviewed.
 
-**Next active item:** CVE-2023-25515 — continue identifying the R390 path, if any, corresponding to the CWE-822 untrusted-data parsing issue; the reviewed NVKMS PRIME callback hunk has no direct R390 counterpart.
+**CVE-2023-25515 status update (2026-12-14):** Deferred for the current source-level backport after the bounded review in section 23. This does not establish that R390 is unaffected; its vulnerability status remains unresolved.
+
+**Next active item:** CVE-2023-25516 — investigate independently; do not transfer CVE-2023-25515 assumptions or findings to it.
 
 ## **22. Separate R390 source-review candidate: `NV_ESC_QUERY_DEVICE_INTR` size validation**
 
@@ -1236,3 +1245,23 @@ The source search found the ioctl identifier and handler but no other C/C++ call
 ### **Decision**
 
 Record this as an independent R390 input-size validation / robustness candidate. Do not create or integrate a driver-source patch as part of the CVE-2023-25515 backport on this evidence alone. Further assessment would require evidence for the `regs->map` initialization/reachability condition or a controlled runtime reproduction on a suitable R390 test system. Keep the active CVE-2023-25515 investigation separate.
+
+## **23. Bounded source review and decision: CVE-2023-25515**
+
+**Review date:** 2026-12-14  
+**Decision:** DEFERRED as a source-level R470 → R390 backport. **R390 vulnerability status remains unresolved.**
+
+### Scope and findings
+
+- The June 27, 2023 NVIDIA advisory identifies CVE-2023-25515 as CWE-822. Its Linux branch table lists R535, R525, R470, and R450, but not R390; it cautions that earlier releases may also be affected. Debian lists legacy-390xx 390.157-17 as vulnerable/unfixed. Neither source identifies the vulnerable R390 function or the vendor's exact fix.
+- The reviewed R470.182.03 → R470.199.02 textual diff contains no C/header change confidently attributable to CVE-2023-25515. The changed `nvidia-modeset/nv-modeset-kernel.o_binary` is opaque and was not reverse-engineered. The visible NVKMS PRIME callback change has no direct R390 NVKMS callback counterpart.
+- R390's visible NVKMS ioctl wrapper validates the outer command and exact `NvKmsIoctlParams` size, copies the outer structure with `copy_from_user()`, and forwards its inner address and size to the opaque `nvKmsIoctl()`. The visible `nvkms_copyin()` / `nvkms_copyout()` helpers use `copy_from_user()` / `copy_to_user()`. No unchecked user-pointer dereference was identified in this wrapper; the internal parser is not available in the inspected C/header source.
+- The KAPI route accepts kernel pointers and is distinct from the user ioctl route. The `nvidia-drm` module obtains a separate KAPI function table and calls it with kernel-owned structures. No source evidence connected this route to the untrusted-pointer parsing flaw.
+- The active simple NVIDIA DRM ioctl handlers (`GET_DEV_INFO` and `GET_CLIENT_CAPABILITY`) use fixed-size scalar structures. The userspace GEM import path was previously reviewed and uses GUP to pin user pages. Atomic-modeset-only and fence ioctl handlers were not enabled in the inspected R390 configuration.
+- UVM process-memory read/write paths and the processor UUID-table copy were previously inspected without finding an unchecked user-pointer dereference. The remaining UVM route handlers were not exhaustively audited; this bounded review does not claim that every UVM path is defect-free.
+
+### Backport decision
+
+No credible CVE-2023-25515 source-level fix candidate was identified in the inspected R390 C/header paths. The relevant NVKMS/RM processing boundary is opaque. A driver patch would therefore be speculative. Defer this CVE **only for the current source-level backport project**; do not mark it fixed, unaffected, or closed. No driver patch, `mpatch -n` test, package integration, or build was performed for this CVE.
+
+Move to CVE-2023-25516 and investigate it independently. Do not continue broad UVM/DRM/NVKMS searches for CVE-2023-25515 unless new concrete source evidence becomes available.
