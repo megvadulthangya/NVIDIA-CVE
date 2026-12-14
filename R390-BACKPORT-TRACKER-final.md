@@ -848,7 +848,7 @@ Do not duplicate the `nvos_create_alloc()` patch or treat this candidate-path mi
 
 ## **15. Unresolved work item: CVE-2023-25515**
 
-**Status: UNRESOLVED — preliminary R470 source screening performed; no completed R390 code-path investigation.**
+**Status: UNRESOLVED — the R390 NVKMS PRIME callback path was checked; no direct R390 counterpart for the reviewed R470 hunk was found. The CVE-to-hunk mapping remains unconfirmed.**
 
 **R470 transition:** 470.182.03 → 470.199.02\
 **R470 diff:** `470CVE/CVE-Diffs/cve-2023-25515-25516-r470.diff`\
@@ -874,11 +874,23 @@ The visible source changes reviewed so far do not establish a CVE-to-hunk mappin
 
 The `NULL` → `ERR_PTR(-ENOMEM)` hunk must not be treated as the security fix without supporting evidence.
 
+### **R390 NVKMS PRIME path check**
+
+The corresponding R390 source was inspected:
+
+- `nvidia-drm/nvidia-drm-gem-nvkms-memory.c` exists, but `nv_gem_nvkms_memory_ops` registers only `.free`; it does not register `.prime_get_sg_table`.
+- The generic `nv_drm_gem_prime_get_sg_table()` dispatcher invokes `ops->prime_get_sg_table` only when that callback is non-NULL. Otherwise, it returns `ERR_PTR(-ENOTSUPP)`.
+- R390 has a separate `.prime_get_sg_table` implementation for user-memory GEM objects in `nvidia-drm-gem-user-memory.c`. This is a different object type and does not provide an NVKMS callback.
+
+Therefore, the R470 change in `__nv_drm_gem_nvkms_memory_prime_get_sg_table()` has no directly corresponding R390 NVKMS callback to which it can be ported. Do not add a new callback or alter the generic dispatcher based on this hunk alone.
+
+This finding excludes only a direct backport of that specific NVKMS callback change. It does not establish that R390 is unaffected by CVE-2023-25515, and it does not prove that the hunk is the CVE fix.
+
 ### **Current assessment**
 
 A previous `DEFERRED` classification was premature and is withdrawn.
 
-The current evidence is limited to preliminary R470 text-diff screening. The relevant R390 code path has not been individually investigated.
+The R470 text diff and the corresponding R390 NVKMS PRIME callback path have now been inspected. The reviewed R470 `NULL` → `ERR_PTR(-ENOMEM)` change has no direct R390 NVKMS counterpart. No other visible C/header hunk has been confirmed as the CVE-2023-25515 fix, and the complete R390 vulnerability status remains unresolved.
 
 This CVE is neither marked fixed nor finally deferred.
 
@@ -889,8 +901,8 @@ This CVE is neither marked fixed nor finally deferred.
 | NVIDIA advisory checked                  | Checked                                   |
 | R470 textual source diff                 | Preliminary review performed              |
 | Source-level suitability                 | Unresolved                                |
-| R390 applicability                       | Not yet established in this investigation |
-| R390 mapping                             | Not checked                               |
+| R390 NVKMS PRIME path                    | Checked; no corresponding NVKMS callback  |
+| CVE-to-hunk / overall R390 applicability | Unresolved                                |
 | Patch file                               | Not started                               |
 | `mpatch -n` dry-run                      | Not run                                   |
 | PKGBUILD / `series.resolved` integration | Not started                               |
@@ -1138,8 +1150,8 @@ CVE-2023-0190 is deferred for the current R470 → R390 source-level backport pr
 
 CVE-2023-0191 is deferred for an independent CVE-specific backport. The R390 `nvos_create_alloc()` page-table count/size mismatch is a strong candidate for the advisory's out-of-bounds-access class; the 64-bit multiplication and narrowing guards are already present in the completed CVE-2023-0185 backport. NVIDIA does not map CVE-2023-0191 directly to this function, so the CVE remains unresolved in R390.
 
-CVE-2023-25515 and CVE-2023-25516 remain unresolved. Their previous deferral decisions were withdrawn.
+CVE-2023-25515 remains unresolved. The R390 NVKMS PRIME path was checked: the NVKMS GEM ops register no `prime_get_sg_table` callback, so the R470 `__nv_drm_gem_nvkms_memory_prime_get_sg_table()` change has no direct R390 NVKMS counterpart. The generic dispatcher returns `ERR_PTR(-ENOTSUPP)` when the callback is absent. R390 also has a separate user-memory PRIME callback, which is not the NVKMS path. This rules out a direct backport of that hunk only; it does not establish R390 non-affected status or identify the CVE fix. CVE-2023-25516 remains unresolved. The previous deferral decisions for both CVEs remain withdrawn.
 
 CVE-2023-31022 and the 2024 CVE group remain preliminary or unreviewed.
 
-**Next active item:** CVE-2023-25515 — investigate the relevant R390 code path beyond the preliminary R470 diff screening.
+**Next active item:** CVE-2023-25515 — continue identifying the R390 path, if any, corresponding to the CWE-822 untrusted-data parsing issue; the reviewed NVKMS PRIME callback hunk has no direct R390 counterpart.
