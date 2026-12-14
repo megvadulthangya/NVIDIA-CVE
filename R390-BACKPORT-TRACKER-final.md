@@ -1192,3 +1192,47 @@ CVE-2023-25515 remains unresolved. The R390 NVKMS PRIME path was checked: the NV
 CVE-2023-31022 and the 2024 CVE group remain preliminary or unreviewed.
 
 **Next active item:** CVE-2023-25515 — continue identifying the R390 path, if any, corresponding to the CWE-822 untrusted-data parsing issue; the reviewed NVKMS PRIME callback hunk has no direct R390 counterpart.
+
+## **22. Separate R390 source-review candidate: `NV_ESC_QUERY_DEVICE_INTR` size validation**
+
+**Status: OPEN REVIEW CANDIDATE — the R390 minimum-size check is absent; the zero-size fault path is conditional; no CVE attribution is established.**
+
+This is a separate source-review finding, not a CVE work item. Do not associate it with CVE-2023-25515, CVE-2023-25516, or another CVE without independent evidence.
+
+### **R390 source evidence**
+
+- `common/inc/nv.h` defines `nv_ioctl_query_device_intr` with two `NvU32` members (`intrStatus` and `status`), so `sizeof(*query_intr)` is 8 bytes in the inspected x86_64 build.
+- In `nvidia/nv.c`, `nvidia_ioctl()` sets `arg_size` from `_IOC_SIZE(cmd)`. For `NV_ESC_IOCTL_XFER_CMD`, it instead takes the payload size from `ioc_xfer.size` and rejects values above `NV_ABSOLUTE_MAX_IOCTL_SIZE` (16384); no minimum-size check is performed at that generic stage.
+- The dispatcher derives `arg_cmd` from `_IOC_NR(cmd)`. No `_IOC_TYPE` or `_IOC_DIR` validation was found in the inspected `nvidia_ioctl()` implementation.
+- `NV_KMALLOC(arg_copy, arg_size)` expands to `kmalloc(size, NV_GFP_KERNEL)` and checks only whether the returned pointer is NULL. `NV_COPY_FROM_USER` is a direct `copy_from_user()` wrapper.
+- The R390 `NV_ESC_QUERY_DEVICE_INTR` case does not validate `arg_size` before writing both 32-bit members through `query_intr`.
+- `NV_ACTUAL_DEVICE_ONLY(nv)` rejects control and GVI devices; it does not itself reject a normal GPU device.
+
+### **R470 comparison**
+
+In the inspected R470.256.02 `nvidia/nv.c`, the same handler explicitly rejects a short argument:
+
+```c
+if ((arg_size < sizeof(*query_intr)) ||
+    (!nv->regs->map))
+{
+    status = -EINVAL;
+    goto done;
+}
+```
+
+The R390 handler checks only `nv->regs->map`. This confirms a source-level validation difference. The reviewed 470.182.03 → 470.199.02 CVE-2023-25515/25516 transition diff did not contain this `nvidia/nv.c` size-check change; its presence in R470.256.02 does not identify which release introduced it or establish a CVE mapping.
+
+### **Impact assessment and limitations**
+
+For a zero-length argument, Linux `kmalloc(0)` returns `ZERO_SIZE_PTR`, which is non-NULL. The generic NULL check therefore does not reject it, and a zero-length `copy_from_user()` does not populate the destination. If `nv->regs->map` is non-NULL when the handler runs, the first assignment through `query_intr` attempts to dereference the zero-size sentinel and is expected to fault in kernel context. This is a conditional kernel-fault / possible local denial-of-service candidate, not a demonstrated exploit or a confirmed reachable crash.
+
+The normal-device initialization path assigns `nv->regs = &nv->bars[NV_GPU_BAR_INDEX_REGS]` and fills the BAR metadata. However, no assignment to `nv->regs->map` was found in the inspected visible C/header source. `rm_init_private_state()` is called during device initialization, but its implementation is outside the visible source reviewed here. Therefore, the non-NULL `regs->map` condition has not been independently established from the available C source.
+
+Do not describe all 1–7-byte requests as proven physical heap overflows: the requested size and allocator object size are not identical for every slab size class, and no runtime allocation-boundary test was performed. The confirmed source defect is the missing minimum-size validation; the strongest identified consequence is the conditional zero-size sentinel dereference.
+
+The source search found the ioctl identifier and handler but no other C/C++ caller in the inspected R390 package tree. This does not establish that no userspace client can issue the ioctl.
+
+### **Decision**
+
+Record this as an independent R390 input-size validation / robustness candidate. Do not create or integrate a driver-source patch as part of the CVE-2023-25515 backport on this evidence alone. Further assessment would require evidence for the `regs->map` initialization/reachability condition or a controlled runtime reproduction on a suitable R390 test system. Keep the active CVE-2023-25515 investigation separate.
